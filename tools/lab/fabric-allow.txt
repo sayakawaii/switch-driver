@@ -1,0 +1,4 @@
+# Extra compare.py allowlist for the sonic-fabric-lab 4x4 fabric.
+# Leaf host gateways are on Vlan10x; switch-driver has no VLAN interfaces yet, so
+# their ip2me routes (and the host neighbors behind them, already "nonport") are missing.
+^route 192\.168\.[0-9]+\.1/32 cpu$

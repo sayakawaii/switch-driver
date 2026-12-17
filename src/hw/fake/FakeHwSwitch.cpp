@@ -4,14 +4,6 @@ namespace sd::hw {
 
 using namespace sd::core;
 
-namespace {
-
-Status missing(const char* what, const std::string& key) {
-    return Status::error(Code::NotExecuted, std::string(what) + " " + key + " not programmed");
-}
-
-}  // namespace
-
 ApplyResult FakeHwSwitch::apply(const StateDelta& delta) {
     ++applyCalls_;
     ApplyResult result;
@@ -45,68 +37,29 @@ Status FakeHwSwitch::check(const Change& c) const {
         return Status::error(Code::NotFound, c.key);
     }
 
-    return std::visit(
-        [&](const auto& o) -> Status {
-            using T = std::decay_t<decltype(o)>;
-            if constexpr (std::is_same_v<T, Neighbor> || std::is_same_v<T, NextHop>) {
-                if (!state_.contains(ObjectType::Rif, o.ifname)) return missing("rif", o.ifname);
-            } else if constexpr (std::is_same_v<T, NextHopGroup>) {
-                for (const auto& m : o.members) {
-                    if (!state_.contains(ObjectType::NextHop, m)) return missing("nexthop", m);
-                }
-            } else if constexpr (std::is_same_v<T, Route>) {
-                switch (o.target) {
-                    case RouteTarget::NextHop:
-                        if (!state_.contains(ObjectType::NextHop, o.targetKey)) return missing("nexthop", o.targetKey);
-                        break;
-                    case RouteTarget::NextHopGroup:
-                        if (!state_.contains(ObjectType::NextHopGroup, o.targetKey)) return missing("nhg", o.targetKey);
-                        break;
-                    case RouteTarget::Rif:
-                        if (!state_.contains(ObjectType::Rif, o.targetKey)) return missing("rif", o.targetKey);
-                        break;
-                    case RouteTarget::Cpu:
-                    case RouteTarget::Drop:
-                        break;
-                }
-            }
-            return Status::ok();
-        },
-        c.obj);
+    for (const auto& [rt, rk] : refsOf(c.obj)) {
+        if (!state_.contains(rt, rk)) {
+            return Status::error(Code::NotExecuted, std::string(toString(rt)) + " " + rk + " not programmed");
+        }
+    }
+    return Status::ok();
 }
 
 bool FakeHwSwitch::referenced(ObjectType t, const std::string& key) const {
-    auto routeRefs = [&](RouteTarget target) {
-        for (const auto& [_, obj] : state_.table(ObjectType::Route)) {
-            const auto& r = std::get<Route>(obj);
-            if (r.target == target && r.targetKey == key) return true;
+    for (size_t i = static_cast<size_t>(t) + 1; i < kObjectTypeCount; ++i) {
+        for (const auto& [_, obj] : state_.table(static_cast<ObjectType>(i))) {
+            for (const auto& ref : refsOf(obj)) {
+                if (ref.first == t && ref.second == key) return true;
+            }
         }
-        return false;
-    };
-    switch (t) {
-        case ObjectType::Rif:
-            for (auto ref : {ObjectType::Neighbor, ObjectType::NextHop}) {
-                for (const auto& [_, obj] : state_.table(ref)) {
-                    const auto& ifname =
-                        ref == ObjectType::Neighbor ? std::get<Neighbor>(obj).ifname : std::get<NextHop>(obj).ifname;
-                    if (ifname == key) return true;
-                }
-            }
-            return routeRefs(RouteTarget::Rif);
-        case ObjectType::NextHop:
-            for (const auto& [_, obj] : state_.table(ObjectType::NextHopGroup)) {
-                for (const auto& m : std::get<NextHopGroup>(obj).members) {
-                    if (m == key) return true;
-                }
-            }
-            return routeRefs(RouteTarget::NextHop);
-        case ObjectType::NextHopGroup:
-            return routeRefs(RouteTarget::NextHopGroup);
-        case ObjectType::Neighbor:
-        case ObjectType::Route:
-            return false;
     }
     return false;
+}
+
+Status FakeHwSwitch::queueStats(const std::string& port, uint32_t index, QueueStats& out) const {
+    if (index >= caps_.queuesPerPort) return Status::error(Code::InvalidParam, port + " queue " + std::to_string(index));
+    out = {};
+    return Status::ok();
 }
 
 }  // namespace sd::hw

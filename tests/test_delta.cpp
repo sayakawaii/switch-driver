@@ -46,6 +46,21 @@ TEST(Resolve, SingleResolvedNextHopSkipsGroup) {
     EXPECT_TRUE(s.table(ObjectType::NextHopGroup).empty());
 }
 
+TEST(Resolve, NextHopOnDownPortLeavesGroup) {
+    auto in = twoPathIntent();
+    in.operDown = {"Ethernet4"};
+    auto s = resolve(in);
+    const auto& r = std::get<Route>(*s.find(ObjectType::Route, "192.168.0.0/24"));
+    EXPECT_EQ(r.target, RouteTarget::NextHop);
+    EXPECT_EQ(r.targetKey, neighborKey("Ethernet0", "10.0.0.1"));
+    EXPECT_TRUE(s.contains(ObjectType::NextHop, neighborKey("Ethernet4", "10.0.0.3"))) << "next hop itself stays";
+
+    in.operDown = {"Ethernet0", "Ethernet4"};
+    s = resolve(in);
+    EXPECT_EQ(std::get<Route>(*s.find(ObjectType::Route, "192.168.0.0/24")).target, RouteTarget::NextHopGroup)
+        << "with every member down the route is left to the routing protocol";
+}
+
 TEST(Resolve, UnresolvedRouteIsLeftOut) {
     auto in = twoPathIntent();
     in.neighbors.clear();
@@ -87,4 +102,46 @@ TEST(Delta, PathChangeUpdatesRouteBeforeRemovingGroup) {
 TEST(Delta, NoChangeIsEmpty) {
     auto s = resolve(twoPathIntent());
     EXPECT_TRUE(computeDelta(s, s).empty());
+}
+
+TEST(Resolve, ConfiguredPortsGetHostifsAndGateRifs) {
+    auto in = twoPathIntent();
+    in.ports["Ethernet0"] = Port{{25, 26, 27, 28}, true, 9100};
+    auto s = resolve(in);
+    EXPECT_TRUE(s.contains(ObjectType::Port, "Ethernet0"));
+    EXPECT_TRUE(s.contains(ObjectType::Hostif, "Ethernet0"));
+    EXPECT_TRUE(s.contains(ObjectType::Rif, "Ethernet0"));
+    EXPECT_FALSE(s.contains(ObjectType::Rif, "Ethernet4")) << "Ethernet4 is not in CONFIG_DB PORT";
+}
+
+TEST(Resolve, LoopbackAddressIsIp2me) {
+    Intent in;
+    in.loopbackAddrs["Loopback0|10.255.1.1/32"] = "10.255.1.1/32";
+    auto s = resolve(in);
+    const auto* r = s.find(ObjectType::Route, "10.255.1.1/32");
+    ASSERT_NE(r, nullptr);
+    EXPECT_EQ(std::get<Route>(*r).target, RouteTarget::Cpu);
+    EXPECT_TRUE(s.table(ObjectType::Rif).empty());
+}
+
+TEST(Model, ReferencesPointToEarlierTypes) {
+    // Creation order is declaration order, so every reference must point back.
+    std::vector<Object> samples = {
+        Hostif{"Ethernet0"},
+        Neighbor{"Ethernet0", "10.0.0.1", "00:00:00:00:00:01"},
+        NextHop{"Ethernet0", "10.0.0.1"},
+        NextHopGroup{{"a", "b"}},
+        Route{"1.0.0.0/8", RouteTarget::NextHopGroup, "a,b"},
+        Route{"1.0.0.0/8", RouteTarget::Rif, "Ethernet0"},
+        TrapGroup{4, "bgp"},
+        Trap{"bgp", "trap", 4},
+        QueueBinding{"Ethernet0", 3, "s", "w"},
+        PortQos{"Ethernet0", {{"dscp_to_tc", "dscp_to_tc|X"}}, 8},
+        PortSample{"Ethernet0", "4096", "8192"},
+    };
+    for (const auto& o : samples) {
+        auto refs = refsOf(o);
+        EXPECT_FALSE(refs.empty()) << toString(typeOf(o));
+        for (const auto& [t, _] : refs) EXPECT_LT(static_cast<int>(t), static_cast<int>(typeOf(o))) << toString(typeOf(o));
+    }
 }

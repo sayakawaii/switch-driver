@@ -1,28 +1,46 @@
 #pragma once
 
-#include <swss/consumerstatetable.h>
+#include <memory>
+#include <string>
+#include <vector>
+
 #include <swss/dbconnector.h>
 #include <swss/select.h>
+#include <swss/table.h>
 
 #include "core/FwdCore.h"
+#include "sysdb/parse.h"
 
 namespace sd::sysdb {
 
-// Reads INTF_TABLE, NEIGH_TABLE and ROUTE_TABLE from APPL_DB into the core's
-// intent. Each drain() pops a whole batch; the caller reconciles once per batch.
+// Reads APPL_DB (INTF, NEIGH, ROUTE, COPP) and CONFIG_DB (PORT and the QoS
+// tables) into the core's intent. Each drain() takes a whole batch; the caller
+// reconciles once per batch.
+//
+// Consume pops APPL_DB entries, taking ownership as orchagent would. Subscribe
+// only watches the tables after their owner has consumed them, so it can run
+// next to orchagent without changing anything (shadow mode). CONFIG_DB is
+// always subscribed.
 class Source {
 public:
-    Source(swss::DBConnector& applDb, core::FwdCore& core);
+    enum class ApplMode { Consume, Subscribe };
+
+    Source(swss::DBConnector& applDb, swss::DBConnector& configDb, ApplMode mode, core::FwdCore& core);
+    ~Source();
 
     void addTo(swss::Select& sel);
     bool owns(swss::Selectable* s) const;
     size_t drain(swss::Selectable* s);
 
 private:
+    struct Input {
+        std::string table;
+        std::unique_ptr<swss::TableConsumable> consumer;
+        Handler handler;
+    };
+
     core::FwdCore& core_;
-    swss::ConsumerStateTable intf_;
-    swss::ConsumerStateTable neigh_;
-    swss::ConsumerStateTable route_;
+    std::vector<Input> inputs_;
 };
 
 }  // namespace sd::sysdb

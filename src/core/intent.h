@@ -7,6 +7,11 @@
 #include <vector>
 
 #include "core/model.h"
+#include "features/copp/copp.h"
+#include "features/dropmon/dropmon.h"
+#include "features/qos/qos.h"
+#include "features/sampling/sampling.h"
+#include "hw/Capabilities.h"
 
 namespace sd::core {
 
@@ -34,15 +39,26 @@ struct IntfAddr {
 // What the upper layers asked for, as read from sysDB. Hardware objects are
 // derived from this by resolve(); nothing here references an OID.
 struct Intent {
+    std::map<std::string, Port> ports;           // APPL_DB PORT_TABLE, key: port name
+    std::set<std::string> operDown;              // ports whose link is down
     std::set<std::string> interfaces;            // ports that get a RIF
     std::map<std::string, IntfAddr> addrs;       // key: ifname|address
+    std::map<std::string, std::string> loopbackAddrs;  // key: LoopbackN|address, value: host prefix
     std::map<std::string, Neighbor> neighbors;   // key: neighborKey()
     std::map<std::string, RouteIntent> routes;   // key: canonical prefix
+
+    features::copp::Intent copp;
+    features::qos::Intent qos;
+    features::sampling::Intent sampling;
+    features::dropmon::Intent dropmon;
 };
 
 // Derives the desired hardware state. Next hops without a resolved neighbor are
 // dropped; a route with no usable next hop is left out (pending). Connected and
 // ip2me routes take precedence over a protocol route with the same prefix.
-SwitchState resolve(const Intent& intent);
+// Next hops on oper-down ports leave ECMP groups ahead of the routing protocol,
+// as orchagent does, as long as one member is left.
+// When PORT_TABLE ports are known, a RIF is only created on a configured port.
+SwitchState resolve(const Intent& intent, const hw::Capabilities& caps = {});
 
 }  // namespace sd::core

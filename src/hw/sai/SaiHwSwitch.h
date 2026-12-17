@@ -1,24 +1,40 @@
 #pragma once
 
-extern "C" {
-#include <sai.h>
-}
-
+#include <array>
+#include <functional>
 #include <map>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
 #include "hw/HwSwitch.h"
+#include "hw/Platform.h"
+#include "hw/sai/Programmer.h"
+#include "hw/sai/SaiContext.h"
 
 namespace sd::hw {
 
 struct SaiConfig {
     std::map<std::string, std::string> profile;  // passed to sai_api_initialize
     std::string srcMac = "00:11:22:33:44:55";
+    Capabilities caps;
+    std::map<std::string, std::string> programmers;  // feature -> implementation, default "standard"
+
+    static SaiConfig fromPlatform(const Platform& p);
 };
 
-// Programs the core's objects through the SAI C API in-process. Linked against
-// libsaivs for development and tests; the vendor libsai drops in unchanged.
+struct PortOperEvent {
+    std::string port;
+    bool up = false;
+};
+
+class StandardRouteProgrammer;
+class StandardPortProgrammer;
+
+// Programs the core's objects through the SAI C API in-process, dispatching
+// each object type to its feature's programmer. Linked against libsaivs for
+// development and tests; the vendor libsai drops in unchanged.
 class SaiHwSwitch : public HwSwitch {
 public:
     explicit SaiHwSwitch(SaiConfig cfg);
@@ -26,11 +42,20 @@ public:
 
     Status init();
     ApplyResult apply(const core::StateDelta& delta) override;
+    const Capabilities& capabilities() const override { return cfg_.caps; }
+    Status queueStats(const std::string& port, uint32_t index, QueueStats& out) const override;
 
-    // Port names are "Ethernet<first lane - 1>".
-    const std::map<std::string, sai_object_id_t>& ports() const { return ports_; }
-    sai_object_id_t switchId() const { return switch_; }
-    sai_object_id_t oidOf(core::ObjectType t, const std::string& key) const;
+    // Port oper status notifications arrive on a SAI thread. They are queued
+    // and notify() is called; the owner then calls processPortEvents() from
+    // its own thread, which mirrors them onto the host interfaces.
+    void setEventNotifier(std::function<void()> notify);
+    std::vector<PortOperEvent> processPortEvents();
+
+    std::map<std::string, sai_object_id_t> ports() const { return ctx_.portNames(); }
+    sai_object_id_t switchId() const { return ctx_.switchId; }
+    sai_object_id_t oidOf(core::ObjectType t, const std::string& key) const { return ctx_.oidOf(t, key); }
+    const SaiContext& context() const { return ctx_; }
+    SaiContext& context() { return ctx_; }
     std::string dump() const;
 
     // Read-back helpers for tests and debugging.
@@ -39,37 +64,20 @@ public:
 
 private:
     Status initSwitch();
-    Status create(const core::Change& c);
-    Status update(const core::Change& c);
-    Status remove(const core::Change& c);
-    Status routeAttrs(const core::Route& r, sai_object_id_t& nextHop, sai_packet_action_t& action) const;
-    Status lookup(core::ObjectType t, const std::string& key, sai_object_id_t& oid) const;
-    sai_route_entry_t routeEntry(const std::string& prefix) const;
-    sai_neighbor_entry_t neighborEntry(const core::Neighbor& n) const;
+    Status apply(const core::Change& c);
+    static void onPortState(uint32_t count, const sai_port_oper_status_notification_t* data);
 
     SaiConfig cfg_;
+    mutable SaiContext ctx_;
     bool initialized_ = false;
+    std::vector<std::unique_ptr<Programmer>> programmers_;
+    std::array<Programmer*, core::kObjectTypeCount> byType_{};
+    StandardRouteProgrammer* route_ = nullptr;
+    StandardPortProgrammer* port_ = nullptr;
 
-    sai_switch_api_t* switchApi_ = nullptr;
-    sai_port_api_t* portApi_ = nullptr;
-    sai_router_interface_api_t* rifApi_ = nullptr;
-    sai_neighbor_api_t* neighborApi_ = nullptr;
-    sai_next_hop_api_t* nextHopApi_ = nullptr;
-    sai_next_hop_group_api_t* nhgApi_ = nullptr;
-    sai_route_api_t* routeApi_ = nullptr;
-
-    sai_object_id_t switch_ = SAI_NULL_OBJECT_ID;
-    sai_object_id_t vr_ = SAI_NULL_OBJECT_ID;
-    sai_object_id_t cpuPort_ = SAI_NULL_OBJECT_ID;
-    std::map<std::string, sai_object_id_t> ports_;
-
-    std::map<std::string, sai_object_id_t> rifs_;
-    std::map<std::string, sai_object_id_t> nextHops_;
-    std::map<std::string, sai_object_id_t> groups_;
-    std::map<std::string, std::vector<sai_object_id_t>> groupMembers_;
+    std::mutex eventsMutex_;
+    std::vector<std::pair<sai_object_id_t, bool>> events_;
+    std::function<void()> notify_;
 };
-
-// Maps a SAI status to the core's status codes.
-Status fromSai(sai_status_t s, const std::string& what);
 
 }  // namespace sd::hw

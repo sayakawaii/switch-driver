@@ -4,16 +4,25 @@
 
 namespace sd::core {
 
-SwitchState resolve(const Intent& intent) {
+SwitchState resolve(const Intent& intent, const hw::Capabilities& caps) {
     SwitchState s;
 
-    for (const auto& port : intent.interfaces) s.put(port, Rif{port});
+    for (const auto& [name, port] : intent.ports) {
+        s.put(name, port);
+        s.put(name, Hostif{name});
+    }
+
+    for (const auto& port : intent.interfaces) {
+        if (!intent.ports.empty() && !intent.ports.count(port)) continue;
+        s.put(port, Rif{port});
+    }
 
     for (const auto& [_, addr] : intent.addrs) {
         if (!s.contains(ObjectType::Rif, addr.ifname)) continue;
         s.put(addr.subnet, Route{addr.subnet, RouteTarget::Rif, addr.ifname});
         s.put(addr.hostPrefix, Route{addr.hostPrefix, RouteTarget::Cpu, ""});
     }
+    for (const auto& [_, host] : intent.loopbackAddrs) s.put(host, Route{host, RouteTarget::Cpu, ""});
 
     for (const auto& [key, nb] : intent.neighbors) {
         if (!s.contains(ObjectType::Rif, nb.ifname)) continue;
@@ -27,13 +36,16 @@ SwitchState resolve(const Intent& intent) {
             s.put(prefix, Route{prefix, RouteTarget::Drop, ""});
             continue;
         }
-        std::vector<std::string> members;
+        std::vector<std::string> members, down;
         for (const auto& nh : ri.nexthops) {
             auto k = neighborKey(nh.ifname, nh.ip);
-            if (s.contains(ObjectType::NextHop, k)) members.push_back(k);
+            if (!s.contains(ObjectType::NextHop, k)) continue;
+            (intent.operDown.count(nh.ifname) ? down : members).push_back(k);
         }
+        if (members.empty()) members = std::move(down);
         std::sort(members.begin(), members.end());
         members.erase(std::unique(members.begin(), members.end()), members.end());
+        if (members.size() > caps.maxEcmpMembers) members.resize(caps.maxEcmpMembers);
 
         if (members.empty()) continue;
         if (members.size() == 1) {
@@ -44,6 +56,11 @@ SwitchState resolve(const Intent& intent) {
         s.put(gk, NextHopGroup{members});
         s.put(prefix, Route{prefix, RouteTarget::NextHopGroup, gk});
     }
+
+    features::copp::resolve(intent.copp, caps, s);
+    features::qos::resolve(intent.qos, caps, s);
+    features::sampling::resolve(intent.sampling, caps, s);
+    features::dropmon::resolve(intent.dropmon, caps, s);
     return s;
 }
 

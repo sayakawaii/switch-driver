@@ -1,0 +1,27 @@
+{
+  "name": "th5",
+  "chip": "tomahawk5",
+  "_todo": "Every number and SAI profile key below is a placeholder to confirm with Broadcom (BCM78900 SDK / SAI release notes and the HWSKU config.bcm).",
+  "capabilities": {
+    "queues_per_port": 12,
+    "cpu_queues": 48,
+    "max_policers": 1024,
+    "ecn_mark": "fast",
+    "egress_sampling": true,
+    "drop_monitor": "mod",
+    "buffer_bytes": 165150720,
+    "max_ecmp_members": 512
+  },
+  "sai_profile": {
+    "SAI_INIT_CONFIG_FILE": "/usr/share/sonic/hwsku/th5-placeholder.config.yml",
+    "SAI_NUM_ECMP_MEMBERS": "512"
+  },
+  "programmers": {
+    "route": "standard",
+    "port_hostif": "standard",
+    "copp": "standard",
+    "qos": "th5",
+    "sampling": "th5",
+    "dropmon": "th5"
+  }
+}

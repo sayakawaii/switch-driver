@@ -1,0 +1,26 @@
+{
+  "name": "vs",
+  "chip": "vs",
+  "capabilities": {
+    "queues_per_port": 8,
+    "cpu_queues": 8,
+    "max_policers": 256,
+    "ecn_mark": "wred",
+    "egress_sampling": false,
+    "drop_monitor": "none",
+    "buffer_bytes": 0,
+    "max_ecmp_members": 64
+  },
+  "sai_profile": {
+    "SAI_VS_SWITCH_TYPE": "SAI_VS_SWITCH_TYPE_BCM56850",
+    "SAI_VS_HOSTIF_USE_TAP_DEVICE": "false"
+  },
+  "programmers": {
+    "route": "standard",
+    "port_hostif": "standard",
+    "copp": "standard",
+    "qos": "standard",
+    "sampling": "standard",
+    "dropmon": "standard"
+  }
+}

@@ -9,11 +9,21 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design.
 
 ## Status
 
-- Routing path works end to end on SAI VS: router interfaces, connected and
-  ip2me routes, neighbors, next hops, ECMP groups, routes (IPv4 and IPv6).
+- Ports and host interfaces from APPL_DB PORT_TABLE (bound by lanes), router
+  interfaces, connected, ip2me and loopback routes, neighbors, next hops, ECMP
+  groups (next hops on down ports left out), routes (IPv4 and IPv6).
+- CoPP from COPP_TABLE: policers, trap groups, traps.
+- QoS from CONFIG_DB: DSCP/TC/PG/PFC maps, schedulers, WRED/ECN profiles, queue
+  bindings, port QoS and PFC enable; per-queue counters through
+  `HwSwitch::queueStats()`.
+- Sampling and drop monitoring: intent, capability checks and Fake backend; SAI
+  programmers are placeholders. Exporter interfaces are in `exporters/`.
+- Chip abstraction: `platform/vs.json`, `th5.json`, `th6.json` select
+  capabilities and per-feature programmers. Broadcom-specific parts are
+  placeholders until confirmed with Broadcom.
 - Install results are published in the format fpmsyncd expects.
-- CoPP, QoS, sampling and drop monitoring: interfaces only, see
-  [src/features/README.md](src/features/README.md).
+- Modes: `normal`, `shadow` (next to orchagent, writes nothing) and `replace`
+  (instead of orchagent and syncd).
 
 ## Build and test
 
@@ -22,18 +32,55 @@ from source (pinned in `docker/Dockerfile`).
 
 ```bash
 scripts/dev.sh image   # once; set http_proxy/https_proxy if behind a proxy
-scripts/dev.sh test    # unit tests (core, parsing, Fake backend) + SAI VS tests
-scripts/dev.sh e2e     # APPL_DB in, SAI objects and route responses out
+scripts/dev.sh test    # unit tests (core, features, parsing, Fake backend) + SAI VS tests
+scripts/dev.sh e2e     # APPL_DB/CONFIG_DB in, SAI objects and route responses out; shadow mode and compare
 ```
+
+## Running on SONiC VS (Fabric Lab)
+
+docker-sonic-vs 202511 is Debian 12, so the bundle is built in a Debian 12 image
+and carries its own libswsscommon and libsaivs under `/opt/switch-driver/lib`.
+
+```bash
+scripts/dev.sh image-bookworm            # once
+scripts/dev.sh bundle                    # dist/switch-driver-bookworm.tar.gz
+scripts/dev.sh bundle-check docker-sonic-vs:202511   # libraries resolve inside the VS image
+scripts/dev.sh image-vs                  # docker-sonic-vs:sd = 202511 + bundle
+```
+
+With the sonic-fabric-lab kit (`KIT`, default `~/sonic-fabric-lab`):
+
+```bash
+# Shadow: stock nodes, switch-driver next to orchagent, compare with ASIC_DB
+tools/lab/sd-lab.sh shadow-start spine1 leaf1
+tools/lab/sd-lab.sh compare spine1 leaf1
+
+# Replace: spines run switch-driver instead of orchagent and syncd
+tools/lab/sd-lab.sh topo replace spine1 spine2 spine3 spine4
+(cd ~/sonic-fabric-lab && SONIC_IMAGE=docker-sonic-vs:sd ./labctl deploy -t topology/fabric/fabric-sd.clab.yml)
+tools/lab/sd-lab.sh status spine1
+tools/lab/fib-pending.sh 1 4 1          # suppress-fib-pending on spine1, positive and negative
+docker cp tools/lab/sd-qos.py clab-fabric-spine1:/tmp/ &&
+    docker exec clab-fabric-spine1 python3 /tmp/sd-qos.py   # QoS in the driver's dump
+```
+
+Results are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#validation-on-sonic-vs).
+
+In `docker-sonic-vs:sd` the container env `SD_MODE` chooses `replace`
+(default), `shadow` or `off` (stock orchagent and syncd). labctl applies
+`SONIC_IMAGE` to every switch, so all switches run the `:sd` image and the ones
+not under test get `SD_MODE=off`.
 
 ## Layout
 
 | Path | Contents |
 |---|---|
-| `src/core/` | Intent, derived hardware state, delta computation, reconcile loop |
-| `src/hw/` | `HwSwitch` interface, Fake backend, SAI backend |
-| `src/sysdb/` | APPL_DB reader and route result publisher (SONiC formats) |
-| `src/features/` | CoPP, QoS, sampling, drop monitoring interfaces |
-| `exporters/` | NetStream and drop report exporters (separate processes, not implemented) |
-| `tools/` | `sd-appl-write` (writes APPL_DB like SONiC producers), e2e scripts |
+| `src/core/` | Intent, derived hardware state, delta computation, reconcile loop, JSON dump |
+| `src/features/` | CoPP, QoS, sampling, drop monitoring: intent and chip-aware resolve |
+| `src/hw/` | `HwSwitch` interface, capabilities and platform files, Fake backend, SAI backend |
+| `src/hw/sai/programmers/` | Per-feature SAI programmers (`standard`, chip overrides, placeholders) |
+| `src/sysdb/` | APPL_DB / CONFIG_DB reader and route result publisher (SONiC formats) |
+| `platform/` | `vs`, `th5`, `th6` platform files |
+| `exporters/` | NetStream and drop report exporter interfaces (separate processes, stubs) |
+| `tools/` | `sd-appl-write`, e2e scripts, `compare/`, `sonic-vs/` image, `lab/` helper |
 | `tests/` | GoogleTest suites |

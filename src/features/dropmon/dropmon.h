@@ -3,6 +3,9 @@
 #include <set>
 #include <string>
 
+#include "core/model.h"
+#include "hw/Capabilities.h"
+
 namespace sd::features::dropmon {
 
 enum class DropClass {
@@ -11,15 +14,20 @@ enum class DropClass {
     PolicyDrop,           // e.g. ACL deny
 };
 
+const char* toString(DropClass c);
+
+// Not read from sysDB yet.
 struct Intent {
     bool enabled = false;
     std::set<DropClass> classes;
     bool includeInnerHeaders = true;  // report inner and outer headers for tunnels
 };
 
-// Object types to add to core::ObjectType, in creation order:
-//   TamCollector, TamReport, TamEventDrop (or MirrorOnDropSession via Extended SAI)
-// Drop records go to the exporter process, which reports them to the collector
-// (IPv4 or IPv6) from the management port.
+// Adds a single DropMonitor object using the chip's method (Mirror-on-Drop or
+// SAI TAM). Nothing is added on chips without drop monitoring.
+void resolve(const Intent& intent, const hw::Capabilities& caps, core::SwitchState& out);
+
+// Drop records go to the exporter process (see exporters/DropSource.h), which
+// reports them to the collector (IPv4 or IPv6) from the management port.
 
 }  // namespace sd::features::dropmon

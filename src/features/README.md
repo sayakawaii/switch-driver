@@ -1,34 +1,30 @@
-# Feature modules (interfaces only)
+# Feature modules
 
-These four modules are in the first-phase scope but not implemented yet. Each
-header defines the intent the module reads from sysDB and the object types it
-will add to `core::ObjectType`, so the shape of the `HwSwitch` interface is
-settled before implementation starts.
+Each module defines the intent it reads from sysDB and a
+`resolve(intent, caps, state)` that turns it into objects in the desired
+`SwitchState`. Modules are chip-independent: what a chip can do comes in as
+`hw::Capabilities`, how objects map to SAI is in the per-feature programmers
+under `src/hw/sai/programmers/`.
 
-Implementation follows the routing path: parse sysDB into intent, `resolve()`
-into objects, diff, and program them through `HwSwitch::apply()` with
-synchronous per-object status.
-
-| Module | Scope | SAI objects | Extended SAI |
+| Module | State | Objects | Capability checks |
 |---|---|---|---|
-| `copp/` | Protocol packet rate limit to CPU, CPU port rate limit, scheduling of punted packets, rate limit of forwarded punts | hostif trap, hostif trap group, policer, CPU port queues and scheduler | Dynamic flow control loop (flow control lib to sysDB to adapter to shaper) |
-| `qos/` | Queue scheduling, buffer control, priority mapping, ECN marking, per-queue ECN counters | scheduler, scheduler group, buffer pool/profile, QoS map, WRED, queue stats | Fast ECN congestion marking (to confirm with Broadcom) |
-| `sampling/` | NetStream V9 or equivalent, IPv4/IPv6 ingress and egress raw flow sampling, configurable rate, export from the management port | samplepacket, port ingress/egress samplepacket | Hardware flow records, if used instead of packet sampling |
-| `dropmon/` | Drop monitoring for forwarding exceptions (FIB miss), buffer-full drops and normal drops (ACL deny), with inner and outer headers, reported from the management port | TAM (drop monitor) or mirror-on-drop | Broadcom Mirror-on-Drop if SAI TAM is not sufficient |
+| `copp/` | Implemented: COPP_TABLE, Fake, SAI `standard` | policer, trap_group, trap | CPU queue count, policer count |
+| `qos/` | Implemented: CONFIG_DB QoS tables, Fake, SAI `standard`, `tomahawk` hook | qos_map, scheduler, wred, queue, port_qos | queues per port, fast ECN |
+| `sampling/` | Intent and Fake; SAI programmer is a placeholder | samplepacket, port_sample | egress sampling |
+| `dropmon/` | Intent and Fake; SAI programmer is a placeholder | drop_monitor | drop monitor method (none, mirror-on-drop, TAM) |
+
+## Not covered yet
+
+| Module | Missing | Needs |
+|---|---|---|
+| `copp/` | CPU port queue scheduling and shaping, rate limit of forwarded punts, dynamic flow control loop | Extended SAI for the flow control loop |
+| `qos/` | Buffer pools, profiles and PG, shaping | Fast ECN marking through Extended SAI (to confirm with Broadcom) |
+| `sampling/` | sysDB source (SFLOW tables or own), SAI programming, packet delivery to the exporter | Broadcom sampling details, hardware flow records if used |
+| `dropmon/` | sysDB source, SAI programming, record delivery | SAI TAM support or Broadcom Mirror-on-Drop |
 
 ## Process boundary
 
 The driver programs the ASIC and gets sampled packets or drop records off it.
-Building NetStream V9 records and sending them to collectors over the management
-port is a separate exporter process (see `exporters/`). The two talk through
-sysDB for configuration and a local socket or shared ring for the data path; the
-exact mechanism is decided when `sampling/` and `dropmon/` are implemented.
-
-## Suggested order
-
-1. `copp/`: needed before the protocol stack runs on real hardware; the static
-   version uses standard SAI only.
-2. `qos/`: standard SAI objects with a large reference in SONiC's `qosorch` and
-   `bufferorch`.
-3. `sampling/` and `dropmon/`: most ASIC-specific, depend on the exporter process
-   and on what Broadcom exposes through Extended SAI.
+Building NetStream V9 records and drop reports and sending them over the
+management port is a separate exporter process (see `exporters/`), so a slow
+collector never stalls ASIC programming.

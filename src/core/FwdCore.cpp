@@ -5,7 +5,7 @@
 namespace sd::core {
 
 void FwdCore::reconcile() {
-    SwitchState desired = resolve(intent_);
+    SwitchState desired = resolve(intent_, hw_.capabilities());
 
     for (auto it = fatal_.begin(); it != fatal_.end();) {
         const Object* d = desired.find(it->first.first, it->first.second);

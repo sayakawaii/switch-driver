@@ -5,30 +5,35 @@
 #include <string>
 #include <vector>
 
+#include "core/model.h"
+#include "hw/Capabilities.h"
+
 namespace sd::features::copp {
 
-// Rate limit for one class of punted packets. Read from sysDB; the dynamic flow
-// control loop later rewrites cir/cbs in the same table.
-struct TrapGroupIntent {
-    std::string name;                // e.g. "bgp", "lacp", "arp"
-    std::vector<std::string> traps;  // SAI hostif trap types, e.g. "bgp", "bgpv6"
-    uint32_t queue = 0;              // CPU queue
-    uint64_t cir = 0;                // packets per second
+// One COPP_TABLE entry (written by coppmgrd): a trap group, the traps that
+// use it, and an optional policer. The dynamic flow control loop later
+// rewrites cir/cbs in the same table.
+struct GroupIntent {
+    std::vector<std::string> trapIds;  // e.g. "bgp", "bgpv6"
+    std::string action = "trap";       // trap | copy | drop | forward
+    uint32_t priority = 0;
+    uint32_t queue = 0;  // CPU queue
+    bool hasPolicer = false;
+    std::string meterType = "packets";
+    std::string mode = "sr_tcm";
+    uint64_t cir = 0;
     uint64_t cbs = 0;
-    std::string action = "trap";     // trap | copy | drop
-};
-
-struct CpuPortIntent {
-    uint64_t pps = 0;  // aggregate CPU port limit
-    std::map<uint32_t, uint32_t> queueWeights;  // scheduling of punted packets
+    uint64_t pir = 0;
+    uint64_t pbs = 0;
+    std::string redAction = "drop";
 };
 
 struct Intent {
-    std::map<std::string, TrapGroupIntent> groups;
-    CpuPortIntent cpuPort;
+    std::map<std::string, GroupIntent> groups;  // key: group name
 };
 
-// Object types to add to core::ObjectType, in creation order:
-//   Policer, HostifTrapGroup, HostifTrap, CpuQueueScheduler
+// Adds Policer, TrapGroup and Trap objects. Groups beyond the chip's policer
+// count or using a CPU queue it does not have are left out.
+void resolve(const Intent& intent, const hw::Capabilities& caps, core::SwitchState& out);
 
 }  // namespace sd::features::copp

@@ -1,0 +1,27 @@
+{
+  "name": "th6",
+  "chip": "tomahawk6",
+  "_todo": "Every number and SAI profile key below is a placeholder to confirm with Broadcom (BCM78910 SDK / SAI release notes and the HWSKU config.bcm).",
+  "capabilities": {
+    "queues_per_port": 12,
+    "cpu_queues": 48,
+    "max_policers": 1024,
+    "ecn_mark": "fast",
+    "egress_sampling": true,
+    "drop_monitor": "mod",
+    "buffer_bytes": 251658240,
+    "max_ecmp_members": 1024
+  },
+  "sai_profile": {
+    "SAI_INIT_CONFIG_FILE": "/usr/share/sonic/hwsku/th6-placeholder.config.yml",
+    "SAI_NUM_ECMP_MEMBERS": "1024"
+  },
+  "programmers": {
+    "route": "standard",
+    "port_hostif": "standard",
+    "copp": "standard",
+    "qos": "th6",
+    "sampling": "th6",
+    "dropmon": "th6"
+  }
+}
