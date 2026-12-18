@@ -25,5 +25,7 @@ bool applyScheduler(core::Intent& intent, const std::string& key, const std::str
 bool applyWred(core::Intent& intent, const std::string& key, const std::string& op, const core::FieldValues& fvs);
 bool applyQueue(core::Intent& intent, const std::string& key, const std::string& op, const core::FieldValues& fvs);
 bool applyPortQos(core::Intent& intent, const std::string& key, const std::string& op, const core::FieldValues& fvs);
+bool applySampling(core::Intent& intent, const std::string& key, const std::string& op, const core::FieldValues& fvs);
+bool applyDropMonitor(core::Intent& intent, const std::string& key, const std::string& op, const core::FieldValues& fvs);
 
 }  // namespace sd::sysdb

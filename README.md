@@ -16,8 +16,11 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design.
 - QoS from CONFIG_DB: DSCP/TC/PG/PFC maps, schedulers, WRED/ECN profiles, queue
   bindings, port QoS and PFC enable; per-queue counters through
   `HwSwitch::queueStats()`.
-- Sampling and drop monitoring: intent, capability checks and Fake backend; SAI
-  programmers are placeholders. Exporter interfaces are in `exporters/`.
+- Sampling and drop monitoring: CONFIG_DB, Fake, standard SAI samplepacket
+  and TAM, Linux psample and NET_DM, separate V9 and drop-report exporters.
+  See [configuration and replay](exporters/README.md) and
+  [validation and hardware limits](docs/telemetry-validation.md).
+  TH5/TH6 vendor-specific paths still require an SDK adapter.
 - Chip abstraction: `platform/vs.json`, `th5.json`, `th6.json` select
   capabilities and per-feature programmers. Broadcom-specific parts are
   placeholders until confirmed with Broadcom.
@@ -35,6 +38,23 @@ scripts/dev.sh image   # once; set http_proxy/https_proxy if behind a proxy
 scripts/dev.sh test    # unit tests (core, features, parsing, Fake backend) + SAI VS tests
 scripts/dev.sh e2e     # APPL_DB/CONFIG_DB in, SAI objects and route responses out; shadow mode and compare
 ```
+
+### Linux / WSL without a lab
+
+For offline testing use a C++20 toolchain, CMake, GoogleTest, nlohmann-json,
+Python 3 and IPv4/IPv6 loopback. Use a separate build directory so this option
+does not affect the normal SONiC build.
+
+```bash
+cmake -S . -B build/portable -DSD_PORTABLE=ON
+cmake --build build/portable -j4
+ctest --test-dir build/portable --output-on-failure
+```
+
+Set `-DSAI_INCLUDE_DIR=/path/to/SAI/inc` to also run the programmer tests
+against SAI C API test doubles. The full build runs those tests, the libsaivs
+suite and a private Redis test using the actual switch-driver and sd-exporter
+executables. The live exporters run separately, one instance per feed.
 
 ## Running on SONiC VS (Fabric Lab)
 
@@ -81,6 +101,6 @@ not under test get `SD_MODE=off`.
 | `src/hw/sai/programmers/` | Per-feature SAI programmers (`standard`, chip overrides, placeholders) |
 | `src/sysdb/` | APPL_DB / CONFIG_DB reader and route result publisher (SONiC formats) |
 | `platform/` | `vs`, `th5`, `th6` platform files |
-| `exporters/` | NetStream and drop report exporter interfaces (separate processes, stubs) |
+| `exporters/` | sd-exporter, kernel sources, packet parsing, NetFlow V9 and JSON drop reports |
 | `tools/` | `sd-appl-write`, e2e scripts, `compare/`, `sonic-vs/` image, `lab/` helper |
 | `tests/` | GoogleTest suites |

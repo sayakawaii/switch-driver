@@ -16,7 +16,7 @@ enum class DropClass {
 
 const char* toString(DropClass c);
 
-// Not read from sysDB yet.
+// CONFIG_DB SD_DROP_MONITOR|global.
 struct Intent {
     bool enabled = false;
     std::set<DropClass> classes;

@@ -17,9 +17,7 @@ if(SD_BUNDLE)
     add_link_options(-Wl,--disable-new-dtags)
 endif()
 
-find_library(SWSSCOMMON swsscommon REQUIRED)
-find_library(SAIVS saivs REQUIRED)
-find_library(HIREDIS hiredis REQUIRED)
+option(SD_PORTABLE "Build core, Fake, exporters and offline tests without SONiC libraries" OFF)
 find_package(Threads REQUIRED)
 find_package(nlohmann_json REQUIRED)
 
@@ -37,6 +35,7 @@ add_library(sd_core
     src/features/qos/qos.cpp
     src/features/sampling/sampling.cpp
     src/features/dropmon/dropmon.cpp
+    src/sysdb/telemetry.cpp
     src/hw/Platform.cpp)
 target_include_directories(sd_core PUBLIC src)
 target_link_libraries(sd_core PUBLIC nlohmann_json::nlohmann_json)
@@ -44,6 +43,60 @@ target_compile_definitions(sd_core PUBLIC SD_PLATFORM_DIR="${CMAKE_SOURCE_DIR}/p
 
 add_library(sd_hw_fake src/hw/fake/FakeHwSwitch.cpp)
 target_link_libraries(sd_hw_fake PUBLIC sd_core)
+
+add_library(sd_exporters
+    exporters/Collector.cpp
+    exporters/Genl.cpp
+    exporters/Packet.cpp
+    exporters/netstream.cpp
+    exporters/netstream_psample.cpp
+    exporters/DropReport.cpp
+    exporters/DropSource.cpp)
+target_include_directories(sd_exporters PUBLIC ${CMAKE_SOURCE_DIR})
+target_link_libraries(sd_exporters PUBLIC nlohmann_json::nlohmann_json)
+
+add_executable(sd-exporter exporters/main.cpp)
+target_link_libraries(sd-exporter PRIVATE sd_exporters sd_core Threads::Threads)
+install(TARGETS sd-exporter RUNTIME DESTINATION bin)
+
+enable_testing()
+find_package(GTest REQUIRED)
+add_executable(sd_unit_tests
+    tests/test_delta.cpp
+    tests/test_core.cpp
+    tests/test_features.cpp
+    tests/test_platform.cpp
+    tests/test_telemetry.cpp
+    tests/netstream.cpp
+    tests/drop_export.cpp)
+target_link_libraries(sd_unit_tests PRIVATE sd_hw_fake sd_exporters GTest::gtest_main)
+add_test(NAME unit COMMAND sd_unit_tests)
+find_package(Python3 COMPONENTS Interpreter REQUIRED)
+add_test(NAME telemetry_udp COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/telemetry_udp.py
+                                  $<TARGET_FILE:sd-exporter>)
+set_tests_properties(telemetry_udp PROPERTIES TIMEOUT 30)
+
+if(SD_PORTABLE)
+    # Use the real programmer code with stubbed SAI method tables when
+    # headers are available. No vendor library or running switch required.
+    if(EXISTS "${SAI_INCLUDE_DIR}/sai.h")
+        add_executable(sd_telemetry_sai
+            tests/test_sai_telemetry.cpp
+            src/hw/sai/SaiContext.cpp
+            src/hw/sai/programmers/sampling/standard.cpp
+            src/hw/sai/programmers/dropmon/standard.cpp)
+        target_include_directories(sd_telemetry_sai PRIVATE ${SAI_INCLUDE_DIR} ${SAI_INCLUDE_DIR}/../experimental)
+        target_link_libraries(sd_telemetry_sai PRIVATE sd_core GTest::gtest_main)
+        add_test(NAME telemetry_sai COMMAND sd_telemetry_sai)
+    endif()
+    return()
+endif()
+
+find_library(SWSSCOMMON swsscommon REQUIRED)
+find_library(SAIVS saivs REQUIRED)
+find_library(HIREDIS hiredis REQUIRED)
+target_compile_definitions(sd-exporter PRIVATE SD_WITH_SYSDB)
+target_link_libraries(sd-exporter PRIVATE ${SWSSCOMMON} ${HIREDIS})
 
 add_library(sd_hw_sai
     src/hw/sai/SaiHwSwitch.cpp
@@ -53,6 +106,8 @@ add_library(sd_hw_sai
     src/hw/sai/programmers/route/standard.cpp
     src/hw/sai/programmers/port_hostif/standard.cpp
     src/hw/sai/programmers/copp/standard.cpp
+    src/hw/sai/programmers/sampling/standard.cpp
+    src/hw/sai/programmers/dropmon/standard.cpp
     src/hw/sai/programmers/qos/standard.cpp
     src/hw/sai/programmers/qos/tomahawk.cpp)
 target_include_directories(sd_hw_sai PUBLIC ${SAI_INCLUDE_DIR})
@@ -60,9 +115,6 @@ target_link_libraries(sd_hw_sai PUBLIC sd_core ${SAIVS} ${SWSSCOMMON})
 
 add_library(sd_sysdb src/sysdb/parse.cpp src/sysdb/Source.cpp src/sysdb/ResultWriter.cpp)
 target_link_libraries(sd_sysdb PUBLIC sd_core ${SWSSCOMMON} ${HIREDIS} Threads::Threads)
-
-add_library(sd_exporters exporters/stubs.cpp)
-target_include_directories(sd_exporters PUBLIC ${CMAKE_SOURCE_DIR})
 
 add_executable(switch-driver src/main.cpp)
 target_link_libraries(switch-driver PRIVATE sd_sysdb sd_hw_fake sd_hw_sai)
@@ -74,21 +126,14 @@ install(TARGETS switch-driver sd-appl-write RUNTIME DESTINATION bin)
 install(DIRECTORY platform/ DESTINATION share/switch-driver/platform)
 install(DIRECTORY tools/compare/ DESTINATION share/switch-driver/compare)
 
-enable_testing()
-find_package(GTest REQUIRED)
+target_sources(sd_unit_tests PRIVATE tests/test_parse.cpp)
+target_link_libraries(sd_unit_tests PRIVATE sd_sysdb)
 
-add_executable(sd_unit_tests
-    tests/test_delta.cpp
-    tests/test_core.cpp
-    tests/test_parse.cpp
-    tests/test_features.cpp
-    tests/test_platform.cpp
-    exporters/test_exporters.cpp)
-target_link_libraries(sd_unit_tests PRIVATE sd_hw_fake sd_sysdb sd_exporters GTest::gtest_main)
-add_test(NAME unit COMMAND sd_unit_tests)
-
-add_executable(sd_sai_tests tests/test_sai.cpp)
+add_executable(sd_sai_tests tests/test_sai.cpp tests/test_sai_telemetry.cpp)
 target_link_libraries(sd_sai_tests PRIVATE sd_hw_sai GTest::gtest_main)
-# libsaivs needs the SONiC database config and a running redis.
-add_test(NAME sai COMMAND bash -c "${CMAKE_SOURCE_DIR}/tools/e2e/redis-up.sh && $<TARGET_FILE:sd_sai_tests>")
-set_tests_properties(sai PROPERTIES TIMEOUT 60)
+# Private Unix sockets keep tests off the host's SONiC databases.
+add_test(NAME sai COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/tests/telemetry_db.py
+                          --sai-tests $<TARGET_FILE:sd_sai_tests>)
+add_test(NAME telemetry_db COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/tests/telemetry_db.py
+                                   $<TARGET_FILE:switch-driver> $<TARGET_FILE:sd-exporter>)
+set_tests_properties(sai telemetry_db PROPERTIES TIMEOUT 60)

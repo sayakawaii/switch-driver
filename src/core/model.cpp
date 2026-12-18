@@ -58,6 +58,8 @@ std::vector<ObjectRef> refsOf(const Object& o) {
             } else if constexpr (std::is_same_v<T, PortQos>) {
                 for (const auto& [_, key] : v.maps) add(ObjectType::QosMap, key);
             } else if constexpr (std::is_same_v<T, PortSample>) {
+                add(ObjectType::Port, v.port);
+                add(ObjectType::Trap, "sample_packet");
                 add(ObjectType::SamplePacket, v.ingress);
                 add(ObjectType::SamplePacket, v.egress);
             }

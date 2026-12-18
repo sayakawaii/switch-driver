@@ -7,8 +7,7 @@
 namespace sd::hw {
 
 // Accepts nothing: every change fails with Unimplemented and the given reason.
-// Used for features whose SAI path is not written yet (sampling and drop
-// monitoring) and for Extended SAI parts still to be confirmed with the vendor.
+// Used for Extended SAI parts still to be confirmed with the vendor.
 class PlaceholderProgrammer : public Programmer {
 public:
     PlaceholderProgrammer(SaiContext& ctx, std::string reason) : Programmer(ctx), reason_(std::move(reason)) {}

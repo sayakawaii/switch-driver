@@ -1,6 +1,5 @@
 #include "hw/sai/convert.h"
 
-#include <cstdio>
 #include <cstring>
 
 #include <swss/ipaddress.h>
@@ -47,12 +46,6 @@ sai_ip_prefix_t toSaiPrefix(const std::string& prefix) {
 void toSaiMac(const std::string& mac, sai_mac_t out) {
     swss::MacAddress m(mac);
     std::memcpy(out, m.getMac(), sizeof(sai_mac_t));
-}
-
-std::string oidStr(sai_object_id_t oid) {
-    char buf[24];
-    std::snprintf(buf, sizeof(buf), "oid:0x%llx", static_cast<unsigned long long>(oid));
-    return buf;
 }
 
 }  // namespace sd::hw

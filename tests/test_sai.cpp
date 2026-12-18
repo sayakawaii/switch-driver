@@ -1,5 +1,8 @@
 #include <gtest/gtest.h>
 
+#include <cstdlib>
+#include <swss/dbconnector.h>
+
 #include "core/delta.h"
 #include "core/intent.h"
 #include "hw/sai/SaiHwSwitch.h"
@@ -20,6 +23,7 @@ hw::SaiHwSwitch& sai() { return *g_sai; }
 class SaiEnv : public ::testing::Environment {
 public:
     void SetUp() override {
+        if (const auto* path = std::getenv("SD_TEST_DB_CONFIG")) swss::SonicDBConfig::initialize(path);
         hw::SaiConfig cfg;
         cfg.profile = {{"SAI_VS_SWITCH_TYPE", "SAI_VS_SWITCH_TYPE_BCM56850"},
                        {"SAI_VS_HOSTIF_USE_TAP_DEVICE", "false"}};
@@ -255,12 +259,27 @@ TEST_F(Sai, QosLifecycle) {
     EXPECT_EQ(q.value.oid, SAI_NULL_OBJECT_ID);
 }
 
-TEST_F(Sai, SamplingAndDropMonitorArePlaceholders) {
-    StateDelta d{{Op::Create, "4096", SamplePacket{4096}}, {Op::Create, "global", DropMonitor{"mod", {}, true}}};
-    auto r = sai().apply(d);
-    ASSERT_EQ(r.results.size(), 2u);
-    EXPECT_EQ(r.results[0].code, Code::Unimplemented);
-    EXPECT_EQ(r.results[1].code, Code::Unimplemented);
+TEST_F(Sai, SampleProfileAndUnsupportedDropMonitor) {
+    SwitchState profiles;
+    profiles.put("4096", SamplePacket{4096});
+    move({}, profiles);
+    auto profile = sai().oidOf(ObjectType::SamplePacket, "4096");
+    ASSERT_NE(profile, SAI_NULL_OBJECT_ID);
+    auto rate = hw::saiAttr(SAI_SAMPLEPACKET_ATTR_SAMPLE_RATE);
+    ASSERT_EQ(sai().context().api.samplepacket->get_samplepacket_attribute(profile, 1, &rate), SAI_STATUS_SUCCESS);
+    EXPECT_EQ(rate.value.u32, 4096u);
+    move(profiles, {});
+    EXPECT_EQ(sai().oidOf(ObjectType::SamplePacket, "4096"), SAI_NULL_OBJECT_ID);
+    auto r = sai().apply({{Op::Create, "global", DropMonitor{"mod", {}, true}}});
+    EXPECT_EQ(r.results.at(0).code, Code::Unimplemented);
+    for (const auto* chip : {"th5", "th6"}) {
+        auto sampling = hw::makeProgrammer("sampling", chip, sai().context());
+        auto drops = hw::makeProgrammer("dropmon", chip, sai().context());
+        ASSERT_TRUE(sampling && drops);
+        EXPECT_EQ(sampling->create({Op::Create, "4096", SamplePacket{4096}}).code, Code::Unimplemented);
+        EXPECT_EQ(drops->create({Op::Create, "global", DropMonitor{"mod", {"policy_drop"}, true}}).code,
+                  Code::Unimplemented);
+    }
 }
 
 TEST_F(Sai, TomahawkQosAddsOnlyTheFastEcnHook) {

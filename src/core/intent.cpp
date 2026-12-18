@@ -59,7 +59,18 @@ SwitchState resolve(const Intent& intent, const hw::Capabilities& caps) {
 
     features::copp::resolve(intent.copp, caps, s);
     features::qos::resolve(intent.qos, caps, s);
-    features::sampling::resolve(intent.sampling, caps, s);
+    // CONFIG_DB can arrive before PORT_TABLE or COPP_TABLE. Keep the intent
+    // pending until we have both a port and a CPU delivery policy. Never
+    // install an implicit unpoliced trap over the operator's CoPP policy.
+    const auto* sampleTrap = s.find(ObjectType::Trap, "sample_packet");
+    if (sampleTrap && (std::get<Trap>(*sampleTrap).action == "copy" ||
+                       std::get<Trap>(*sampleTrap).action == "trap")) {
+        features::sampling::Intent active;
+        for (const auto& [port, rates] : intent.sampling.ports) {
+            if (intent.ports.count(port)) active.ports.emplace(port, rates);
+        }
+        features::sampling::resolve(active, caps, s);
+    }
     features::dropmon::resolve(intent.dropmon, caps, s);
     return s;
 }

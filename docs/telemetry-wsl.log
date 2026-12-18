@@ -1,0 +1,92 @@
+1: [==========] Running 52 tests from 17 test suites.
+1: [       OK ] Resolve.EcmpRouteUsesGroup (1 ms)
+1: [       OK ] Resolve.SingleResolvedNextHopSkipsGroup (0 ms)
+1: [       OK ] Resolve.NextHopOnDownPortLeavesGroup (0 ms)
+1: [       OK ] Resolve.UnresolvedRouteIsLeftOut (0 ms)
+1: [       OK ] Resolve.ConnectedRouteWins (0 ms)
+1: [       OK ] Resolve.ConfiguredPortsGetHostifsAndGateRifs (0 ms)
+1: [       OK ] Resolve.LoopbackAddressIsIp2me (0 ms)
+1: [       OK ] Delta.CreatesBottomUpRemovesTopDown (0 ms)
+1: [       OK ] Delta.PathChangeUpdatesRouteBeforeRemovingGroup (0 ms)
+1: [       OK ] Delta.NoChangeIsEmpty (0 ms)
+1: [       OK ] Model.ReferencesPointToEarlierTypes (0 ms)
+1: [       OK ] CoreTest.EcmpRouteInstallsAndRemovesCleanly (0 ms)
+1: [       OK ] CoreTest.NeighborLossShrinksGroupToSingleNextHop (0 ms)
+1: [       OK ] CoreTest.TableFullFailsOneRouteWithoutBlockingOthers (0 ms)
+1: [       OK ] CoreTest.FatalErrorIsParkedUntilIntentChanges (0 ms)
+1: [       OK ] CoreTest.InterfaceRemovalTearsDownDependents (0 ms)
+1: [       OK ] Copp.GroupsBecomePolicerGroupAndTraps (0 ms)
+1: [       OK ] Copp.ChipLimitsAreApplied (0 ms)
+1: [       OK ] Qos.RoceProfileResolves (0 ms)
+1: [       OK ] Qos.BindingWaitsForItsProfile (0 ms)
+1: [       OK ] Qos.QueuesAndFastEcnFollowCapabilities (0 ms)
+1: [       OK ] Sampling.EgressNeedsCapability (0 ms)
+1: [       OK ] DropMonitor.OnlyOnChipsThatHaveIt (0 ms)
+1: [       OK ] Features.CoppAndQosLifecycleOnFake (0 ms)
+1: [       OK ] Features.JsonDumpHasEveryType (0 ms)
+1: [       OK ] Platform.VsUsesStandardProgrammersAndLibsaivs (4 ms)
+1: [       OK ] Platform.TomahawkProfilesOverrideOnlyChipSpecificFeatures (17 ms)
+1: [       OK ] Platform.RejectsBadValues (1 ms)
+1: [       OK ] Platform.PathsAndSaiProfileFiles (1 ms)
+1: [       OK ] Telemetry.SamplingReadsFullRowsAndRejectsInvalidUpdatesAtomically (0 ms)
+1: [       OK ] Telemetry.SamplingWaitsForPortAndCoppAndReleasesSharedProfiles (0 ms)
+1: [       OK ] Telemetry.DropPolicyValidatesAndUpdatesOnFake (0 ms)
+1: [       OK ] NetStream.BothFamiliesAndDirectionsWithFreshTemplates (0 ms)
+1: [       OK ] NetStream.InvalidSamplesDoNotCreateRecordsOrAdvanceSequence (0 ms)
+1: [       OK ] Psample.GroupFilterAndDirectionWhenBothInterfacesPresent (0 ms)
+1: [       OK ] GenericNetlink.ChecksLengthsAndMasksAttributeFlags (0 ms)
+1: [       OK ] DropExport.VxlanIncludesFlowKeysAndOnlyHeaderBytes (0 ms)
+1: [       OK ] DropExport.InnerDisabledRedactsBothFlowKeyAndRawHeader (0 ms)
+1: [       OK ] DropExport.IpInIpAndUnknownOrMalformedRecords (0 ms)
+1: [       OK ] DropExport.NetDmHardwareTrapMappingAndFilters (0 ms)
+1: [       OK ] DropExport.NoAttributionFromMissingOrUnrelatedMetadata (0 ms)
+1: [       OK ] Packet.VlanExtensionsFragmentsAndPadding (0 ms)
+1: [       OK ] Packet.EveryVxlanTruncationIsBounded (0 ms)
+1: [       OK ] Parse.FpmsyncdEcmpRoute (0 ms)
+1: [       OK ] Parse.HostRouteKeyWithoutMask (0 ms)
+1: [       OK ] Parse.DirectlyConnectedAndVrfRoutesIgnored (0 ms)
+1: [       OK ] Parse.InterfaceAndAddress (0 ms)
+1: [       OK ] Parse.LoopbackAddressIsIp2meOnly (0 ms)
+1: [       OK ] Parse.PortTable (0 ms)
+1: [       OK ] Parse.CoppTableFromCoppmgrd (0 ms)
+1: [       OK ] Parse.LabQosTables (0 ms)
+1: [       OK ] Parse.Ipv6NeighborKeySplitsOnFirstColon (0 ms)
+1: [==========] 52 tests from 17 test suites ran. (33 ms total)
+1: [  PASSED  ] 52 tests.
+1/4 Test #1: unit .............................   Passed    0.29 sec
+2: Ran 4 tests in 2.919s
+2: OK
+2: Drop policy: 1 of 3 forwarded, inner headers suppressed
+2: lo -> 127.0.0.1: 3 drop classes, VXLAN VNI 5000, outer IPv4 / inner IPv6, payload excluded
+2: lo -> ::1: 3 drop classes, VXLAN VNI 5000, outer IPv4 / inner IPv6, payload excluded
+2: Rejected 6 invalid collector configurations
+2: lo -> 127.0.0.1: 4 NetFlow v9 records, IPv4/IPv6 x ingress 1:1024 / egress 1:4096
+2: lo -> ::1: 4 NetFlow v9 records, IPv4/IPv6 x ingress 1:1024 / egress 1:4096
+2/4 Test #2: telemetry_udp ....................   Passed    3.25 sec
+3: [==========] Running 13 tests from 2 test suites.
+3: [       OK ] Sai.PortsDiscovered (0 ms)
+3: [       OK ] Sai.EcmpRouteLifecycle (2 ms)
+3: [       OK ] Sai.MissingDependencyIsNotExecuted (0 ms)
+3: [       OK ] Sai.UnknownPortIsFatal (0 ms)
+3: [       OK ] Sai.CoppLifecycle (1 ms)
+3: [       OK ] Sai.UnknownTrapIdIsFatal (0 ms)
+3: [       OK ] Sai.QosLifecycle (7 ms)
+3: [       OK ] Sai.SampleProfileAndUnsupportedDropMonitor (0 ms)
+3: [       OK ] Sai.TomahawkQosAddsOnlyTheFastEcnHook (0 ms)
+3: [       OK ] Sai.PortsBindByLanesAndGetHostifs (1 ms)
+3: [       OK ] SaiTelemetry.PortRatesSharedChannelAndRollback (0 ms)
+3: [       OK ] SaiTelemetry.TamFiltersReplaceAndPreserveOtherSessions (0 ms)
+3: [       OK ] SaiTelemetry.TamFailureUnwindsEveryStage (0 ms)
+3: [==========] 13 tests from 2 test suites ran. (151 ms total)
+3: [  PASSED  ] 13 tests.
+3/4 Test #3: sai ..............................   Passed    1.23 sec
+4: 3 drop classes, sampling waits for CoPP
+4: ingress 1024 / egress 4096
+4: ingress changed, egress retained
+4: egress disabled
+4: netstream read CONFIG_DB, collector received UDP on 127.0.0.1
+4: dropmon read CONFIG_DB, collector received UDP on ::1
+4: all telemetry objects removed
+4/4 Test #4: telemetry_db .....................   Passed    2.99 sec
+100% tests passed, 0 tests failed out of 4
+Total Test time (real) =   7.80 sec

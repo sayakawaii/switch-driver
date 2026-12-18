@@ -15,7 +15,7 @@ struct PortSampling {
 };
 
 // Collector settings belong to the exporter process; the driver only needs to
-// know which ports to sample and at what rate. Not read from sysDB yet.
+// know which ports to sample and at what rate (CONFIG_DB SD_SAMPLING).
 struct Intent {
     std::map<std::string, PortSampling> ports;  // key: port name
 };

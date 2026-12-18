@@ -7,14 +7,18 @@ the hardware are separated by one narrow interface.
 
 ```mermaid
 flowchart TD
-    applDb["APPL_DB: INTF / NEIGH / ROUTE / COPP"] --> source[sysdb::Source]
-    configDb["CONFIG_DB: PORT, QoS tables"] --> source
+    applDb["APPL_DB: PORT / INTF / NEIGH / ROUTE / COPP"] --> source[sysdb::Source]
+    configDb["CONFIG_DB: QoS, SD_SAMPLING, SD_DROP_MONITOR"] --> source
     source --> core["core::FwdCore: intent, resolve(intent, caps), delta"]
     core -->|"apply(delta)"| hw[hw::HwSwitch]
     hw --> fake[hw::FakeHwSwitch]
     hw --> sai[hw::SaiHwSwitch]
     sai --> progs["per-feature programmers, chosen by platform/*.json"]
     progs --> libsai["libsaivs / vendor libsai"]
+    libsai -->|"sample_packet or TAM"| events["psample / NET_DM"]
+    events --> exporter["sd-exporter netstream / dropmon"]
+    settings["CONFIG_DB: SD_EXPORTER, SD_DROP_MONITOR"] --> exporter
+    exporter -->|"UDP via selected interface"| collector["IPv4 or IPv6 collector"]
     hw -->|"status per object"| core
     core --> writer["sysdb::ResultWriter: APPL_STATE_DB + response channel"]
 ```
@@ -42,7 +46,8 @@ never sees an OID.
 | rif, neighbor, nexthop, nhg, route | INTF / NEIGH / ROUTE_TABLE, loopback addresses as ip2me routes |
 | policer, trap_group, trap | COPP_TABLE |
 | qos_map, scheduler, wred, queue, port_qos | CONFIG_DB QoS tables |
-| samplepacket, port_sample, drop_monitor | intent only for now (no sysDB source yet) |
+| samplepacket, port_sample | CONFIG_DB SD_SAMPLING, gated by PORT_TABLE and a sample_packet CoPP trap |
+| drop_monitor | CONFIG_DB SD_DROP_MONITOR (global) |
 
 **features** (`src/features/<name>/`) turn one feature's intent into objects,
 using the chip's capabilities to drop or clamp what the chip cannot do (queue
@@ -90,7 +95,21 @@ flowchart LR
 |---|---|---|
 | port_hostif, route, copp | standard | standard |
 | qos | standard | tomahawk (standard + fast ECN placeholder) |
-| sampling, dropmon | placeholder | placeholder |
+| sampling | standard, ingress capability only | vendor placeholder |
+| dropmon | standard TAM programmer, disabled by VS capabilities | vendor placeholder |
+
+For a platform with confirmed standard SAI support, select `standard` for
+`sampling` and `dropmon` in its platform file. Set `egress_sampling` only on
+a capable device, and `drop_monitor` to `tam` only if the local collector can
+deliver compatible hardware packet alerts. The existing VS profile,
+capability values and unconfirmed Tomahawk mappings are unchanged.
+See [the platform checks](telemetry-validation.md) before enabling a device.
+
+The driver owns sampling profiles, port attributes, trap-specific hostif
+channels and the switch TAM binding. The existing CoPP programmer owns
+`sample_packet`. A missing port or delivery trap leaves the intent unbound.
+Each exporter reads its own collector settings. Neither UDP nor packet
+decoding executes in the reconcile loop. See [exporters](../exporters/README.md).
 
 TH5 and TH6 numbers in the platform files and every Broadcom-specific part
 (fast ECN marking, Mirror-on-Drop, sampling details, `SAI_INIT_CONFIG_FILE`)

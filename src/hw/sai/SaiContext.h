@@ -30,6 +30,7 @@ struct SaiApis {
     sai_wred_api_t* wred = nullptr;
     sai_queue_api_t* queue = nullptr;
     sai_samplepacket_api_t* samplepacket = nullptr;
+    sai_tam_api_t* tam = nullptr;
 };
 
 // State shared by all programmers of one switch: API tables, well-known

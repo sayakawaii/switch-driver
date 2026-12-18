@@ -36,6 +36,8 @@ Source::Source(swss::DBConnector& applDb, swss::DBConnector& configDb, ApplMode 
         {"WRED_PROFILE", applyWred},
         {"QUEUE", applyQueue},
         {"PORT_QOS_MAP", applyPortQos},
+        {"SD_SAMPLING", applySampling},
+        {"SD_DROP_MONITOR", applyDropMonitor},
     };
     for (const auto& [table, handler] : config) {
         inputs_.push_back({table, std::make_unique<swss::SubscriberStateTable>(&configDb, table), handler});

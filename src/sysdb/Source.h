@@ -13,8 +13,8 @@
 
 namespace sd::sysdb {
 
-// Reads APPL_DB (INTF, NEIGH, ROUTE, COPP) and CONFIG_DB (PORT and the QoS
-// tables) into the core's intent. Each drain() takes a whole batch; the caller
+// Reads APPL_DB (PORT, INTF, NEIGH, ROUTE, COPP) and CONFIG_DB (QoS and
+// telemetry) into the core's intent. Each drain() takes a whole batch; the caller
 // reconciles once per batch.
 //
 // Consume pops APPL_DB entries, taking ownership as orchagent would. Subscribe

@@ -3,11 +3,13 @@
 
 #include "hw/sai/Programmer.h"
 #include "hw/sai/programmers/copp/standard.h"
+#include "hw/sai/programmers/dropmon/standard.h"
 #include "hw/sai/programmers/placeholder.h"
 #include "hw/sai/programmers/port_hostif/standard.h"
 #include "hw/sai/programmers/qos/standard.h"
 #include "hw/sai/programmers/qos/tomahawk.h"
 #include "hw/sai/programmers/route/standard.h"
+#include "hw/sai/programmers/sampling/standard.h"
 
 namespace sd::hw {
 
@@ -39,10 +41,10 @@ std::unique_ptr<Programmer> makeProgrammer(const std::string& feature, const std
         {{"qos", "standard"}, [](SaiContext& c) { return std::make_unique<StandardQosProgrammer>(c); }},
         {{"qos", "th5"}, [](SaiContext& c) { return std::make_unique<TomahawkQosProgrammer>(c, "th5"); }},
         {{"qos", "th6"}, [](SaiContext& c) { return std::make_unique<TomahawkQosProgrammer>(c, "th6"); }},
-        {{"sampling", "standard"}, placeholder("sampling has no SAI implementation yet")},
+        {{"sampling", "standard"}, [](SaiContext& c) { return std::make_unique<StandardSamplingProgrammer>(c); }},
         {{"sampling", "th5"}, placeholder("th5 sampling via Extended SAI (placeholder)")},
         {{"sampling", "th6"}, placeholder("th6 sampling via Extended SAI (placeholder)")},
-        {{"dropmon", "standard"}, placeholder("drop monitoring has no SAI implementation yet")},
+        {{"dropmon", "standard"}, [](SaiContext& c) { return std::make_unique<StandardDropProgrammer>(c); }},
         {{"dropmon", "th5"}, placeholder("th5 Mirror-on-Drop via Extended SAI (placeholder)")},
         {{"dropmon", "th6"}, placeholder("th6 Mirror-on-Drop via Extended SAI (placeholder)")},
     };

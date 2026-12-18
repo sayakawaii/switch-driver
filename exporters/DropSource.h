@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -12,12 +13,14 @@ namespace sd::exporters {
 struct DropRecord {
     std::string ingressPort;
     std::string reason;  // forwarding_exception | buffer_full | policy_drop
-    uint32_t queue = 0;
-    std::vector<uint8_t> header;  // outer and inner headers as captured
+    std::optional<uint32_t> queue;  // unknown is distinct from queue zero
+    std::vector<uint8_t> header;   // Ethernet frame, possibly truncated
+    std::string detail{};          // original trap name if available
+    std::optional<uint64_t> timestampNs{};
+    std::optional<uint32_t> originalLength{};
 };
 
-// Where drop records come from: a Mirror-on-Drop session or SAI TAM reports,
-// depending on Capabilities::dropMonitor.
+// A platform can supply records via Linux NET_DM or another adapter.
 class DropSource {
 public:
     virtual ~DropSource() = default;
@@ -31,8 +34,9 @@ public:
     virtual std::vector<std::vector<uint8_t>> flush() = 0;
 };
 
-// Stubs, to be written with the drop monitoring feature.
-std::unique_ptr<DropSource> makeMirrorOnDropSource(const std::string& netdev);
-std::unique_ptr<DropEncoder> makeDropReportEncoder();
+// Subscribe to hardware packet alerts. An empty netdev accepts all interfaces.
+// The platform owns trap setup and packet-mode activation.
+std::unique_ptr<DropSource> makeNetDmSource(const std::string& netdev = {});
+std::unique_ptr<DropEncoder> makeDropReportEncoder(bool includeInnerHeaders = true);
 
 }  // namespace sd::exporters

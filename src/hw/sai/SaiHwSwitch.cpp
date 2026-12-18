@@ -106,11 +106,16 @@ Status SaiHwSwitch::initSwitch() {
         {SAI_API_SCHEDULER, reinterpret_cast<void**>(&api.scheduler)},
         {SAI_API_WRED, reinterpret_cast<void**>(&api.wred)},
         {SAI_API_QUEUE, reinterpret_cast<void**>(&api.queue)},
-        {SAI_API_SAMPLEPACKET, reinterpret_cast<void**>(&api.samplepacket)},
     };
     for (auto& a : apis) {
         if (auto s = sai_api_query(a.api, a.table); s != SAI_STATUS_SUCCESS) return fromSai(s, "api query");
     }
+    // Missing optional APIs should only fail the requested feature.
+    if (sai_api_query(SAI_API_SAMPLEPACKET, reinterpret_cast<void**>(&api.samplepacket)) != SAI_STATUS_SUCCESS)
+        api.samplepacket = nullptr;
+    if (cfg_.caps.dropMonitor == DropMonitorMethod::Tam &&
+        sai_api_query(SAI_API_TAM, reinterpret_cast<void**>(&api.tam)) != SAI_STATUS_SUCCESS)
+        api.tam = nullptr;
 
     sai_attribute_t attrs[3] = {saiAttr(SAI_SWITCH_ATTR_INIT_SWITCH), saiAttr(SAI_SWITCH_ATTR_SRC_MAC_ADDRESS),
                                 saiAttr(SAI_SWITCH_ATTR_PORT_STATE_CHANGE_NOTIFY)};
