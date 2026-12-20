@@ -1,6 +1,7 @@
 #include <unistd.h>
 
 #include <csignal>
+#include <charconv>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -14,6 +15,7 @@
 
 #include "common/log.h"
 #include "core/FwdCore.h"
+#include "core/RouteAudit.h"
 #include "core/dump.h"
 #include "hw/Platform.h"
 #include "hw/fake/FakeHwSwitch.h"
@@ -33,6 +35,7 @@ void usage() {
                  "                     [--platform NAME|PATH] [--sai-profile PATH] [--profile KEY=VALUE]...\n"
                  "                     [--mac SWITCH_SRC_MAC]\n"
                  "                     [--db-config PATH] [--fake-capacity route=N]\n"
+                 "                     [--route-audit-interval SECONDS] (0 disables readback)\n"
                  "                     [--dump PATH] [--dump-json PATH]\n"
                  "  normal   consume APPL_DB and publish route responses (default)\n"
                  "  shadow   watch APPL_DB next to orchagent, program a private SAI instance, write nothing\n"
@@ -94,6 +97,7 @@ int main(int argc, char** argv) {
     std::map<std::string, std::string> profileOverrides;
     std::string dumpPath, jsonPath;
     size_t routeCapacity = 0;
+    unsigned auditInterval = 0;
 
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
@@ -121,6 +125,14 @@ int main(int argc, char** argv) {
             profileOverrides[k] = v;
         } else if (arg == "--fake-capacity" && splitKv(next(), k, v) && k == "route") {
             routeCapacity = std::stoul(v);
+        } else if (arg == "--route-audit-interval") {
+            const auto value = next();
+            const auto end = value.data() + value.size();
+            const auto parsed = std::from_chars(value.data(), end, auditInterval);
+            if (parsed.ec != std::errc{} || parsed.ptr != end) {
+                usage();
+                return 2;
+            }
         } else if (arg == "--dump") {
             dumpPath = next();
         } else if (arg == "--dump-json") {
@@ -187,8 +199,11 @@ int main(int argc, char** argv) {
         return 2;
     }
 
-    sd::sysdb::ResultWriter writer(applStateDb);
-    sd::core::FwdCore core(*hw, mode == "shadow" ? nullptr : &writer);
+    std::unique_ptr<sd::sysdb::ResultWriter> writer;
+    if (mode != "shadow") writer = std::make_unique<sd::sysdb::ResultWriter>(applStateDb);
+    sd::core::FwdCore core(*hw, writer.get());
+    sd::core::RouteAuditor auditor;
+    unsigned auditTicks = 0;
     sd::sysdb::Source source(applDb, configDb,
                              mode == "shadow" ? sd::sysdb::Source::ApplMode::Subscribe
                                               : sd::sysdb::Source::ApplMode::Consume,
@@ -224,9 +239,22 @@ int main(int argc, char** argv) {
             }
             if (events.empty()) continue;
         } else if (s == &retryTimer) {
+            if (writer) writer->heartbeat();
+            if (auditInterval && ++auditTicks >= auditInterval) {
+                auditTicks = 0;
+                if (auto audit = auditor.step(*hw, core.programmed(), 256)) {
+                    if (writer) writer->audit(*audit);
+                    if (!audit->issues.empty()) {
+                        SD_WARN("route audit: missing=%zu unexpected=%zu mismatched=%zu unknown=%zu",
+                                audit->missing, audit->unexpected, audit->mismatched, audit->unknown);
+                    }
+                }
+            }
             if (!core.hasPending()) continue;
         } else if (source.owns(s)) {
-            source.drain(s);
+            // A single pop may consume the whole batch. Remaining wake-ups
+            // must not trigger a full reconciliation or rapid table-full retries.
+            if (source.drain(s) == 0) continue;
         }
         core.reconcile();
         if (!dumpPath.empty()) writeFile(dumpPath, textDump(core.programmed(), sai));

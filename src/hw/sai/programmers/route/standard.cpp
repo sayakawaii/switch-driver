@@ -193,6 +193,39 @@ Status StandardRouteProgrammer::remove(const Change& c) {
     }
 }
 
+Status StandardRouteProgrammer::verifyRoute(const Route& expected, std::string& difference) const {
+    if (!ctx_.api.route || !ctx_.api.route->get_route_entry_attribute) {
+        return Status::error(Code::Unimplemented, "SAI route readback");
+    }
+    // Compare SAI attributes against the expected OID and action. The OID
+    // registry maps the expected target only. It is never used as readback.
+    auto e = routeEntry(expected.prefix);
+    sai_attribute_t attrs[] = {saiAttr(SAI_ROUTE_ENTRY_ATTR_PACKET_ACTION),
+                               saiAttr(SAI_ROUTE_ENTRY_ATTR_NEXT_HOP_ID)};
+    sai_object_id_t nh;
+    sai_packet_action_t action;
+    if (auto st = routeAttrs(expected, nh, action); !st.isOk()) return st;
+    // Drop routes are created without a next-hop attribute. Some SAIs
+    // (including libsaivs) cannot return an attribute that was never set.
+    const bool forward = action == SAI_PACKET_ACTION_FORWARD;
+    auto s = ctx_.api.route->get_route_entry_attribute(&e, forward ? 2 : 1, attrs);
+    if (forward && s != SAI_STATUS_SUCCESS && s != SAI_STATUS_ITEM_NOT_FOUND) {
+        // A route that drifted to DROP may have no next-hop attribute.
+        // A successful action-only read can prove that mismatch, but cannot
+        // prove a forwarding route is correct when its OID was unreadable.
+        auto retry = ctx_.api.route->get_route_entry_attribute(&e, 1, attrs);
+        if (retry == SAI_STATUS_SUCCESS && attrs[0].value.s32 != action) s = SAI_STATUS_SUCCESS;
+    }
+    if (s != SAI_STATUS_SUCCESS) return fromSai(s, "get route " + expected.prefix);
+    difference.clear();
+    if (attrs[0].value.s32 != action) {
+        difference = "expected action=" + std::to_string(action) + ", read action=" + std::to_string(attrs[0].value.s32);
+    } else if (forward && attrs[1].value.oid != nh) {
+        difference = "expected next_hop=" + oidStr(nh) + ", read next_hop=" + oidStr(attrs[1].value.oid);
+    }
+    return Status::ok();
+}
+
 sai_status_t StandardRouteProgrammer::routeNextHop(const std::string& prefix, sai_object_id_t& nextHop) const {
     auto e = routeEntry(prefix);
     auto attr = saiAttr(SAI_ROUTE_ENTRY_ATTR_NEXT_HOP_ID);

@@ -43,6 +43,7 @@ public:
     Status init();
     ApplyResult apply(const core::StateDelta& delta) override;
     const Capabilities& capabilities() const override { return cfg_.caps; }
+    Status verifyRoute(const core::Route& expected, std::string& difference) const override;
     Status queueStats(const std::string& port, uint32_t index, QueueStats& out) const override;
 
     // Port oper status notifications arrive on a SAI thread. They are queued

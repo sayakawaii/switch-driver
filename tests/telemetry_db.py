@@ -103,7 +103,7 @@ def main(driver, exporter):
                                   "--notify-keyspace-events", "KEA", "--loglevel", "warning"])
         try:
             wait_for(sock.exists, "private Redis")
-            if driver == "--sai-tests":
+            if driver in ("--sai-tests", "--isolated-tests"):
                 subprocess.run([exporter], env=dict(os.environ, SD_TEST_DB_CONFIG=str(db)), check=True, timeout=50)
                 return
 

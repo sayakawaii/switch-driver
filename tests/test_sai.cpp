@@ -3,6 +3,7 @@
 #include <cstdlib>
 #include <swss/dbconnector.h>
 
+#include "core/RouteAudit.h"
 #include "core/delta.h"
 #include "core/intent.h"
 #include "hw/sai/SaiHwSwitch.h"
@@ -150,6 +151,43 @@ TEST_F(Sai, EcmpRouteLifecycle) {
 
     move(shrunk, {});
     EXPECT_EQ(sai().routeNextHop("192.168.0.0/24", nh), SAI_STATUS_ITEM_NOT_FOUND);
+}
+
+TEST_F(Sai, AuditKnownRoutesReadsSaiAttributesAndDetectsMissingEntries) {
+    const auto expected = resolve(ecmpIntent());
+    move({}, expected);
+    auto report = auditRoutes(sai(), expected);
+    EXPECT_EQ(report.checked, 4u);
+    EXPECT_FALSE(report.enumerated);
+    EXPECT_FALSE(report.clean());  // SAI cannot enumerate unexpected prefixes here.
+    for (const auto& issue : report.issues) ADD_FAILURE() << issue.prefix << " " << issue.detail;
+
+    // A CPU route uses FORWARD to the CPU port, so a drop expectation is
+    // enough to isolate a packet action mismatch without an OID comparison.
+    auto drop = expected;
+    drop.put("10.0.0.0/32", Route{"10.0.0.0/32", RouteTarget::Drop, ""});
+    // Also check the opposite direction. A real DROP may have no next hop.
+    drop.put("2001:db8::/64", Route{"2001:db8::/64", RouteTarget::Cpu, ""});
+    report = auditRoutes(sai(), drop);
+    EXPECT_EQ(report.mismatched, 2u);
+    EXPECT_EQ(report.unknown, 0u);
+
+    // Change the actual next hop while leaving the NHG and original
+    // programmed snapshot in place. The audit must call SAI GET.
+    auto actual = expected;
+    const std::string prefix = "192.168.0.0/24";
+    actual.put(prefix, Route{prefix, RouteTarget::NextHop, neighborKey("Ethernet0", "10.0.0.1")});
+    actual.erase(ObjectType::Route, "2001:db8::/64");
+    move(expected, actual);
+    report = auditRoutes(sai(), expected);
+    EXPECT_EQ(report.mismatched, 1u);
+    EXPECT_EQ(report.missing, 1u);
+    EXPECT_EQ(report.unknown, 0u);
+
+    move(actual, expected);
+    report = auditRoutes(sai(), expected);
+    EXPECT_TRUE(report.issues.empty());
+    move(expected, {});
 }
 
 TEST_F(Sai, MissingDependencyIsNotExecuted) {

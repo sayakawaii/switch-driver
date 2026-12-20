@@ -56,8 +56,8 @@ struct Intent {
 // Derives the desired hardware state. Next hops without a resolved neighbor are
 // dropped; a route with no usable next hop is left out (pending). Connected and
 // ip2me routes take precedence over a protocol route with the same prefix.
-// Next hops on oper-down ports leave ECMP groups ahead of the routing protocol,
-// as orchagent does, as long as one member is left.
+// Omit disabled or oper-down ports from ECMP while a usable member remains.
+// When all are down the group stays installed and feedback reports pending.
 // When PORT_TABLE ports are known, a RIF is only created on a configured port.
 SwitchState resolve(const Intent& intent, const hw::Capabilities& caps = {});
 

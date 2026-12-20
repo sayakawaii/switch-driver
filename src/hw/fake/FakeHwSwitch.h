@@ -17,6 +17,8 @@ public:
 
     ApplyResult apply(const core::StateDelta& delta) override;
     const Capabilities& capabilities() const override { return caps_; }
+    Status verifyRoute(const core::Route& expected, std::string& difference) const override;
+    Status nextRouteKey(const std::string& after, std::string& prefix) const override;
     Status queueStats(const std::string& port, uint32_t index, QueueStats& out) const override;
 
     void setCapacity(core::ObjectType t, size_t n) { capacity_[t] = n; }

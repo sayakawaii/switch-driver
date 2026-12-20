@@ -24,7 +24,10 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design.
 - Chip abstraction: `platform/vs.json`, `th5.json`, `th6.json` select
   capabilities and per-feature programmers. Broadcom-specific parts are
   placeholders until confirmed with Broadcom.
-- Install results are published in the format fpmsyncd expects.
+- Route installation results retain the fpmsyncd notification format. The
+  [route feedback and audit prototype](docs/state-loop.md) tracks each
+  prefix through dependency loss, recovery, partial failure and deletion.
+  Enable rolling readback with `--route-audit-interval 1` (off by default).
 - Modes: `normal`, `shadow` (next to orchagent, writes nothing) and `replace`
   (instead of orchagent and syncd).
 

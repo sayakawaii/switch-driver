@@ -1,11 +1,13 @@
 #pragma once
 
 #include <map>
-#include <set>
+#include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "common/status.h"
+#include "core/RouteFeedback.h"
 #include "core/delta.h"
 #include "core/intent.h"
 #include "hw/HwSwitch.h"
@@ -18,6 +20,8 @@ public:
     virtual ~ResultSink() = default;
     virtual void routeInstalled(const RouteIntent& route, const Status& status) = 0;
     virtual void routeRemoved(const std::string& respKey) = 0;
+    // One batch of changed observations after the corresponding legacy callbacks.
+    virtual void routeFeedback(const std::vector<RouteFeedback>&) {}
 };
 
 // Single-threaded reconcile loop: resolve intent into desired state, diff it
@@ -35,7 +39,16 @@ public:
     const SwitchState& programmed() const { return programmed_; }
 
 private:
-    using ObjectId = std::pair<ObjectType, std::string>;
+    struct Rejected {
+        Object target;
+        Status error;
+    };
+    struct Reported {
+        RouteIntent intent;
+        RouteFeedback feedback;
+        std::optional<Route> target;
+        bool deleting = false;
+    };
 
     void report(const SwitchState& desired, const std::map<std::string, Status>& routeFailures);
 
@@ -43,10 +56,9 @@ private:
     ResultSink* sink_;
     Intent intent_;
     SwitchState programmed_;
-    std::map<ObjectId, Object> fatal_;
-    std::map<std::string, Route> reported_;         // prefix -> route reported as installed
-    std::map<std::string, std::string> respKeys_;   // prefix -> response key
-    std::set<std::string> failureReported_;
+    std::map<ObjectRef, Rejected> fatal_;
+    std::map<std::string, Reported> reported_;
+    uint64_t generation_ = 0;  // increases across deletes and recreations
     bool pending_ = false;
 };
 

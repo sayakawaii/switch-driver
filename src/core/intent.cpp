@@ -40,7 +40,9 @@ SwitchState resolve(const Intent& intent, const hw::Capabilities& caps) {
         for (const auto& nh : ri.nexthops) {
             auto k = neighborKey(nh.ifname, nh.ip);
             if (!s.contains(ObjectType::NextHop, k)) continue;
-            (intent.operDown.count(nh.ifname) ? down : members).push_back(k);
+            auto port = intent.ports.find(nh.ifname);
+            const bool disabled = port != intent.ports.end() && !port->second.adminUp;
+            (disabled || intent.operDown.count(nh.ifname) ? down : members).push_back(k);
         }
         if (members.empty()) members = std::move(down);
         std::sort(members.begin(), members.end());

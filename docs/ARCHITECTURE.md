@@ -21,6 +21,9 @@ flowchart TD
     exporter -->|"UDP via selected interface"| collector["IPv4 or IPv6 collector"]
     hw -->|"status per object"| core
     core --> writer["sysdb::ResultWriter: APPL_STATE_DB + response channel"]
+    hw -->|"optional route readback"| audit["core::RouteAuditor"]
+    audit --> writer
+    writer -->|"per-prefix snapshot and batch progress"| reader["sd-route-status (read only)"]
 ```
 
 ## Layers
@@ -59,12 +62,16 @@ sampling, drop monitor method). Feature code is chip-independent.
 | Status | Meaning | Core reaction |
 |---|---|---|
 | Success | Programmed | Recorded as programmed |
-| Full | Resource exhausted | Retried every second; route reported as `SWSS_RC_FULL` once |
-| NotExecuted | A dependency is not programmed | Retried; not reported |
-| Other errors | Invalid, unsupported, internal | Parked until the intent for that object changes |
+| Full | Resource exhausted | Retry on reconciliation or the one-second timer. Report changed failures once |
+| NotExecuted | A dependency is missing | Report pending. Retry rejected operations. Re-resolve missing paths on dependency changes |
+| InUse or Internal on removal | Removal failed | Keep the former object and dependencies, report the error, schedule retry |
+| Other errors | Invalid or unsupported operation | Park rejected creates and updates until their target changes. Report failed route deletions separately |
 
-Because the core only records what succeeded, a failed object never blocks
-unrelated ones, and retrying is just reconciling again.
+The core applies creates and updates before releasing old dependencies. A
+rejected replacement keeps the last accepted route and its dependency chain.
+Only a successful removal produces a removal confirmation. See
+[route feedback and audit](state-loop.md) for the consumer contract, tests and
+limits of readback.
 
 ## Chip abstraction
 

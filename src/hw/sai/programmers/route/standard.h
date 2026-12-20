@@ -18,6 +18,7 @@ public:
     Status remove(const core::Change& c) override;
     void dump(std::ostream& os) const override;
 
+    Status verifyRoute(const core::Route& expected, std::string& difference) const;
     sai_status_t routeNextHop(const std::string& prefix, sai_object_id_t& nextHop) const;
     sai_status_t groupMemberCount(const std::string& groupKey, uint32_t& count) const;
 

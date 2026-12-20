@@ -4,6 +4,25 @@ namespace sd::hw {
 
 using namespace sd::core;
 
+Status FakeHwSwitch::verifyRoute(const Route& expected, std::string& difference) const {
+    const Object* obj = state_.find(ObjectType::Route, expected.prefix);
+    if (!obj) return Status::error(Code::NotFound, "route absent");
+    const auto& actual = std::get<Route>(*obj);
+    difference.clear();
+    if (actual != expected) {
+        difference = "expected " + std::to_string(static_cast<int>(expected.target)) + "/" + expected.targetKey +
+                     ", read " + std::to_string(static_cast<int>(actual.target)) + "/" + actual.targetKey;
+    }
+    return Status::ok();
+}
+
+Status FakeHwSwitch::nextRouteKey(const std::string& after, std::string& prefix) const {
+    const auto& table = state_.table(ObjectType::Route);
+    auto it = table.upper_bound(after);
+    prefix = it == table.end() ? "" : it->first;
+    return Status::ok();
+}
+
 ApplyResult FakeHwSwitch::apply(const StateDelta& delta) {
     ++applyCalls_;
     ApplyResult result;

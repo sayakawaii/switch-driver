@@ -225,6 +225,11 @@ std::vector<PortOperEvent> SaiHwSwitch::processPortEvents() {
     return out;
 }
 
+Status SaiHwSwitch::verifyRoute(const Route& expected, std::string& difference) const {
+    if (!route_) return Status::error(Code::Unimplemented, "route programmer readback");
+    return route_->verifyRoute(expected, difference);
+}
+
 sai_status_t SaiHwSwitch::routeNextHop(const std::string& prefix, sai_object_id_t& nextHop) const {
     return route_ ? route_->routeNextHop(prefix, nextHop) : SAI_STATUS_NOT_IMPLEMENTED;
 }

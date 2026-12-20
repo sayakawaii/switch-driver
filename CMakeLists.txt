@@ -30,6 +30,7 @@ add_library(sd_core
     src/core/delta.cpp
     src/core/intent.cpp
     src/core/FwdCore.cpp
+    src/core/RouteAudit.cpp
     src/core/dump.cpp
     src/features/copp/copp.cpp
     src/features/qos/qos.cpp
@@ -64,6 +65,7 @@ find_package(GTest REQUIRED)
 add_executable(sd_unit_tests
     tests/test_delta.cpp
     tests/test_core.cpp
+    tests/test_route_audit.cpp
     tests/test_features.cpp
     tests/test_platform.cpp
     tests/test_telemetry.cpp
@@ -125,6 +127,7 @@ target_link_libraries(sd-appl-write PRIVATE ${SWSSCOMMON} ${HIREDIS} Threads::Th
 install(TARGETS switch-driver sd-appl-write RUNTIME DESTINATION bin)
 install(DIRECTORY platform/ DESTINATION share/switch-driver/platform)
 install(DIRECTORY tools/compare/ DESTINATION share/switch-driver/compare)
+install(PROGRAMS tools/route_status.py DESTINATION bin RENAME sd-route-status)
 
 target_sources(sd_unit_tests PRIVATE tests/test_parse.cpp)
 target_link_libraries(sd_unit_tests PRIVATE sd_sysdb)
@@ -137,3 +140,11 @@ add_test(NAME sai COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/tests/tel
 add_test(NAME telemetry_db COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/tests/telemetry_db.py
                                    $<TARGET_FILE:switch-driver> $<TARGET_FILE:sd-exporter>)
 set_tests_properties(sai telemetry_db PROPERTIES TIMEOUT 60)
+add_test(NAME route_feedback_db COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/tests/route_feedback_db.py
+                                        $<TARGET_FILE:switch-driver> $<TARGET_FILE:sd-appl-write>)
+set_tests_properties(route_feedback_db PROPERTIES TIMEOUT 120)
+add_executable(sd_feedback_tests tests/test_feedback_batch.cpp)
+target_link_libraries(sd_feedback_tests PRIVATE sd_sysdb sd_hw_fake GTest::gtest_main)
+add_test(NAME feedback_batch COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/tests/telemetry_db.py
+                                    --isolated-tests $<TARGET_FILE:sd_feedback_tests>)
+set_tests_properties(feedback_batch PROPERTIES TIMEOUT 60)
