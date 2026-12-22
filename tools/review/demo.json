@@ -1,0 +1,44 @@
+{
+  "_comment": "Simulated driver snapshot for tools/e2e/run.sh. The ECMP destination deliberately uses a single next hop.",
+  "rif": {"Ethernet0": {}, "Ethernet4": {}},
+  "neighbor": {
+    "Ethernet0|10.0.0.1": {"mac": "00:00:00:00:00:01"},
+    "Ethernet4|10.0.0.3": {"mac": "00:00:00:00:00:03"}
+  },
+  "nexthop": {"Ethernet0|10.0.0.1": {}, "Ethernet4|10.0.0.3": {}},
+  "route": {
+    "192.168.0.0/24": {"target": "nexthop", "key": "Ethernet0|10.0.0.1"},
+    "10.0.0.0/31": {"target": "rif", "key": "Ethernet0"},
+    "10.0.0.2/31": {"target": "rif", "key": "Ethernet4"},
+    "10.0.0.0/32": {"target": "cpu"},
+    "10.0.0.2/32": {"target": "cpu"},
+    "10.255.1.1/32": {"target": "cpu"}
+  },
+  "trap": {
+    "bgp": {"action": "trap", "group": "q4", "priority": 4},
+    "bgpv6": {"action": "trap", "group": "q4", "priority": 4},
+    "ttl_error": {"action": "trap", "group": "q0", "priority": 1}
+  },
+  "trap_group": {
+    "q4": {"queue": 4, "policer": "p4"},
+    "q0": {"queue": 0, "policer": "p0"}
+  },
+  "policer": {
+    "p4": {"meter_type": "packets", "mode": "sr_tcm", "cir": 6000, "cbs": 6000, "red_action": "drop"},
+    "p0": {"meter_type": "packets", "mode": "sr_tcm", "cir": 600, "cbs": 600, "red_action": "drop"}
+  },
+  "port_qos": {"Ethernet0": {"maps": {"dscp_to_tc": "d", "tc_to_queue": "q"}, "pfc_mask": 8}},
+  "qos_map": {"d": {"entries": {"0": 0, "26": 3, "48": 6}}, "q": {"entries": {"3": 3, "6": 6}}},
+  "queue": {
+    "Ethernet0|0": {"scheduler": "dwrr", "wred": ""},
+    "Ethernet0|3": {"scheduler": "dwrr", "wred": "active"},
+    "Ethernet0|6": {"scheduler": "strict", "wred": ""}
+  },
+  "scheduler": {"dwrr": {"type": "DWRR", "weight": 50}, "strict": {"type": "STRICT", "weight": 1}},
+  "wred": {"active": {
+    "ecn": "ecn_all",
+    "green": {"enable": true, "min": 2605532, "max": 41688512, "prob": 100},
+    "yellow": {"enable": false, "min": 0, "max": 0, "prob": 100},
+    "red": {"enable": false, "min": 0, "max": 0, "prob": 100}
+  }}
+}

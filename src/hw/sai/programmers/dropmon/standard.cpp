@@ -62,6 +62,7 @@ Status StandardDropProgrammer::setup() {
 }
 
 Status StandardDropProgrammer::addEvent(const std::string& cls) {
+#if SD_TAM_FILTERS
     sai_attribute_t a[] = {saiAttr(SAI_TAM_EVENT_ATTR_TYPE), saiAttr(SAI_TAM_EVENT_ATTR_ACTION_LIST),
                            saiAttr(SAI_TAM_EVENT_ATTR_COLLECTOR_LIST), saiAttr(SAI_TAM_EVENT_ATTR_PACKET_DROP_TYPE),
                            saiAttr(SAI_TAM_EVENT_ATTR_IN_DROP_REASON)};
@@ -86,6 +87,9 @@ Status StandardDropProgrammer::addEvent(const std::string& cls) {
     auto st = fromSai(ctx_.api.tam->create_tam_event(&id, ctx_.switchId, 5, a), "create TAM event " + cls);
     if (st.isOk()) events_[cls] = id;
     return st;
+#else
+    return Status::error(Code::Unimplemented, "SAI headers have no TAM filters for " + cls);
+#endif
 }
 
 Status StandardDropProgrammer::pruneEvents() {
@@ -170,6 +174,11 @@ Status StandardDropProgrammer::teardown() {
 }
 
 Status StandardDropProgrammer::create(const Change& c) {
+#if !SD_TAM_FILTERS
+    // Refuse before creating any traps/transports. A generic PACKET_DROP
+    // event would collect more traffic than the requested policy permits.
+    return Status::error(Code::Unimplemented, "TAM reason filters unavailable in this SAI build");
+#endif
     auto& dm = std::get<DropMonitor>(c.obj);
     if (ctx_.caps.dropMonitor != DropMonitorMethod::Tam || dm.method != "tam")
         return Status::error(Code::Unimplemented, "standard drop monitoring requires SAI TAM");

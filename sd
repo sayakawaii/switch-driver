@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# One entry point on WSL or Linux. A default invocation never contacts a lab.
+set -euo pipefail
+root=$(cd "$(dirname "$0")" && pwd -P)
+cd "$root"
+usage() {
+    cat <<'HELP'
+Usage: ./sd COMMAND [args...]
+  doctor [--lite|--full] [--lab]      inspect local tools and installed stack
+  build | test [ctest flags]          incremental native build / regression
+  e2e | warm-probe                    private Redis + VS end-to-end or two-process restart
+  demo [report options]               rerun tests and create build/review/index.html
+  benchmark [--samples N] [--out DIR] write CTest, measured evidence and UDP results
+  baseline --out FILE [--repo DIR]    offline team/upstream inventory, no git fetch
+  report [--team FILE ...]            render an offline, self-contained HTML report
+  check-sai [path/to/SAI/inc]         portable test + compile all SAI objects with 1.16.1
+  package | image [TAG]               bookworm VS bundle / standalone shadow image
+  image-vs [BASE] [TAG]               derived SONiC VS, default off
+  topo shadow|replace NODE...         write a topology, never deploy automatically
+  deploy NODE --shadow [BUNDLE]       start managed shadow on a single stock VS node
+  upgrade NODE [BUNDLE]               switch that shadow to a verified new bundle
+  status NODE | stop NODE | rollback NODE
+  update                              clean checkout only, fast-forward and test
+Run ./install.sh once. See docs/integration.md for rollout constraints.
+HELP
+}
+cmd=${1:-help}
+if (( $# )); then shift; fi
+case "$cmd" in
+    help|--help|-h) usage ;;
+    doctor) exec bash scripts/doctor.sh "$@" ;;
+    build|test) exec bash scripts/bootstrap/run.sh "$cmd" "$@" ;;
+    e2e) source scripts/bootstrap/env.sh; exec bash tools/e2e/run.sh "$@" ;;
+    warm-probe) exec bash tools/warm/probe.sh "$@" ;;
+    baseline|report) exec python3 -B "tools/review/$cmd.py" "$@" ;;
+    benchmark|demo)
+        source scripts/bootstrap/env.sh
+        [[ -x "$SD_BUILD/sd-exporter" ]] || { echo 'Run ./install.sh first.' >&2; exit 1; }
+        if [[ $cmd == benchmark ]]; then
+            exec python3 -B tools/evidence.py --build "$SD_BUILD" "$@"
+        fi
+        export SD_E2E_EXPORT=build/e2e
+        args=(--demo)
+        if [[ $SD_PROFILE == full ]]; then
+            bash tools/e2e/run.sh
+            args=(--upstream "$SD_E2E_EXPORT/asic.json" --driver "$SD_E2E_EXPORT/driver.json" --scenario isolated-e2e)
+        fi
+        python3 -B tools/evidence.py --build "$SD_BUILD" --samples "${SD_SAMPLES:-100}"
+        exec python3 -B tools/review/report.py "${args[@]}" --evidence build/review/evidence.json --team-sai 16.1 "$@"
+        ;;
+    check-sai) exec bash scripts/check-sai.sh "$@" ;;
+    package|image|image-vs)
+        version=$(git rev-parse --short=12 HEAD)
+        if [[ -n $(git status --porcelain) ]]; then version+="-local"; fi
+        export SD_VERSION=$version
+        if [[ $cmd == package ]]; then
+            bash scripts/dev.sh image-bookworm
+            exec bash scripts/dev.sh bundle
+        fi
+        if [[ $cmd == image-vs ]]; then
+            base=${1:-${SD_VS_BASE:-docker-sonic-vs:202511}}
+            bash scripts/dev.sh bundle-check "$base"
+            exec bash scripts/dev.sh image-vs "$base" "${2:-docker-sonic-vs:sd-$version}"
+        fi
+        exec bash scripts/runtime.sh "${1:-switch-driver:$version}"
+        ;;
+    deploy|upgrade|status|stop|rollback) exec bash tools/lab/driver.sh "$cmd" "$@" ;;
+    topo)
+        version=$(git rev-parse --short=12 HEAD)
+        if [[ -n $(git status --porcelain) ]]; then version+="-local"; fi
+        export SD_VS_IMAGE=${SD_VS_IMAGE:-docker-sonic-vs:sd-$version}
+        exec bash tools/lab/sd-lab.sh topo "$@" ;;
+    update)
+        [[ -z $(git status --porcelain) ]] || { echo 'Save your local changes first.' >&2; exit 1; }
+        source scripts/bootstrap/env.sh
+        git pull --ff-only
+        exec bash install.sh "--$SD_PROFILE"
+        ;;
+    *) usage >&2; exit 2 ;;
+esac

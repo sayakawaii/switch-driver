@@ -12,21 +12,22 @@
 #   sd-lab.sh status NODE...        mode, process, programmed object counts, recent log
 #
 # KIT (default ~/sonic-fabric-lab), LAB (default clab-fabric), SD_VS_IMAGE (default
-# docker-sonic-vs:sd), BUNDLE (default <repo>/dist/switch-driver-bookworm.tar.gz).
+# docker-sonic-vs:sd), BUNDLE (default versioned bundle for this checkout).
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 KIT=${KIT:-$HOME/sonic-fabric-lab}
 LAB=${LAB:-clab-fabric}
 SD_VS_IMAGE=${SD_VS_IMAGE:-docker-sonic-vs:sd}
-BUNDLE=${BUNDLE:-$ROOT/dist/switch-driver-bookworm.tar.gz}
+BUNDLE=${BUNDLE:-}
 JSON=/var/log/swss/switch-driver.json
 
 die() { echo "error: $*" >&2; exit 1; }
 x() { docker exec "$LAB-$1" "${@:2}"; }
 
 cmd_topo() {
-    local mode=$1; shift
+    local mode=${1:-}; shift || die "topo shadow|replace NODE..."
+    [[ "$mode" == shadow || "$mode" == replace ]] || die "unknown mode $mode"
     [ $# -gt 0 ] || die "topo MODE NODE..."
     local src=$KIT/topology/fabric/fabric.clab.yml dst=$KIT/topology/fabric/fabric-sd.clab.yml
     python3 - "$src" "$dst" "$SD_VS_IMAGE" "$mode" "$@" <<'EOF'
@@ -35,7 +36,7 @@ src, dst, image, mode, *nodes = sys.argv[1:]
 topo = yaml.safe_load(open(src))
 all_nodes = topo["topology"]["nodes"]
 for n in nodes:
-    if n not in all_nodes:
+    if n not in all_nodes or all_nodes[n].get("kind") != "sonic-vs":
         sys.exit(f"no node {n} in {src}")
 topo["topology"].setdefault("kinds", {}).setdefault("sonic-vs", {})["image"] = image
 for name, v in all_nodes.items():
@@ -51,18 +52,10 @@ EOF
 }
 
 cmd_shadow_start() {
-    [ -f "$BUNDLE" ] || die "no $BUNDLE (scripts/dev.sh bundle)"
+    [ "$#" -gt 0 ] || die "shadow-start NODE..."
     local n
     for n in "$@"; do
-        docker cp "$BUNDLE" "$LAB-$n:/tmp/sd.tar.gz"
-        x "$n" bash -c 'pkill -f "[s]witch-driver --mode shadow"; while pgrep -f "[s]witch-driver --mode shadow" >/dev/null; do sleep 0.2; done
-            tar -C / -xzf /tmp/sd.tar.gz'
-        x "$n" bash -c "mac=\$(ip link show eth0 | awk '/ether/ {print \$2}');
-            mkdir -p /var/log/swss;
-            nohup /opt/switch-driver/bin/switch-driver --mode shadow --platform vs \
-                --sai-profile /usr/share/sonic/hwsku/sai.profile --mac \$mac \
-                --dump-json $JSON >/var/log/swss/switch-driver.log 2>&1 &"
-        echo "$n: shadow switch-driver started"
+        bash "$ROOT/tools/lab/driver.sh" deploy "$n" --shadow ${BUNDLE:+"$BUNDLE"}
     done
 }
 

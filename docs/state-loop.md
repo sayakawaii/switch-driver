@@ -77,6 +77,22 @@ The legacy `ROUTE_TABLE` success row is cleared on loss of readiness during a
 live run. It has no epoch or lease. A previous row may persist across restart
 until its prefix is replayed. Use the versioned snapshot for new consumers.
 
+## Restart and rescan
+
+In normal or replace mode, `--restore` scans the materialized APPL_DB input
+tables after subscribing. It applies the CONFIG_DB snapshot and drains queued
+changes, including offline deletes, before the first reconciliation. Enable it
+only with a single owner of the APPL_DB consumer queues. While it is enabled,
+SIGUSR1 rebuilds subscriptions and intent without destroying SAI or the OID
+map. The process applies the delta against the current programmed state.
+
+The scan is not a transactional checkpoint across producers. Concurrent
+changes may arrive after the last drain. Stale inputs and missing producer
+updates still require upstream reconciliation. A cold start rebuilds driver
+state and does not adopt a live ASIC. The independent
+[VS warm probe](installation.md#virtual-sai-restart-qualification) tests
+checkpoint support in libsaivs.
+
 ## Reproduce the validation
 
 The repository's full build needs swss-common and its Lua scripts, libsaivs,
@@ -95,6 +111,7 @@ ctest --test-dir build -R '^(unit|sai|route_feedback_db|feedback_batch)$' --outp
 | [Private Redis](../tests/route_feedback_db.py) | Real SWSS input and FakeHwSwitch. A one-path route reports ready, pending, ready with sequence 1, 2, 3. A one-of-two route passes a one-path policy and fails a two-path policy. Lease expiry and restart both invalidate the old result. Explicit replay restores readiness. Shadow writes nothing |
 | [Batch boundary](../tests/test_feedback_batch.cpp) | The 42nd of 105 requests fails. Items 43 and 105 succeed. Two batches reach sequence 105. Retry publishes only the recovered item at 106. A superseded writer is rejected |
 | [Fake audit](../tests/test_route_audit.cpp) | With 64,000 expected routes a clean scan uses 250 steps. After injecting 100 missing, 100 changed and one extra entry, 251 steps detect all 201 differences. Restoring the test fixture clears the report. The audit makes zero writes to the backend |
+| [Restart](../tests/test_restore.py) | Rebuild consumed entries without producer replay, drain a queued delete, rescan missed updates and preserve unaffected observations |
 | [Virtual SAI](../tests/test_sai.cpp) | Read four known keys using SAI GET. Detect mismatched actions, a changed forwarding target and a missing IPv6 route. Recheck after restoration |
 
 ## Deployment limits
@@ -106,7 +123,7 @@ entries, the target OID of known prefixes. It cannot enumerate unexpected
 entries or prove that all group members and packet paths work. The audit
 only reports differences. Test code performs repairs explicitly.
 
-The full WSL run covers six CTest groups, including the existing UDP and
+The full WSL run covers nine CTest groups, including the existing UDP and
 telemetry database regressions. No physical ASIC, FRR peer or live traffic
 was used. Production acceptance still needs producer-side replay and gap
 detection, configuration subtree comparison, shared-memory consistency

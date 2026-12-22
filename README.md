@@ -7,6 +7,21 @@ the hardware side can later move to its own process per ASIC.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design.
 
+## Start on WSL2 or Ubuntu 22.04 (amd64)
+
+```bash
+git clone https://github.com/sayakawaii/switch-driver.git
+cd switch-driver
+./install.sh --with-gh  # omit --with-gh to skip GitHub CLI
+./sd demo --strict
+```
+
+Open `build/review/index.html` locally. Full development and the isolated demo
+work without Docker. The demo compares a virtual driver with an ASIC fixture.
+The team column stays unknown until you supply an offline snapshot.
+See [installation](docs/installation.md), [offline comparison](docs/comparison.md)
+and [image and node operations](docs/integration.md).
+
 ## Status
 
 - Ports and host interfaces from APPL_DB PORT_TABLE (bound by lanes), router
@@ -33,7 +48,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design.
 
 ## Build and test
 
-Everything runs in a dev image that builds SAI headers, swss-common and libsaivs
+Alternatively use a dev image that builds SAI headers, swss-common and libsaivs
 from source (pinned in `docker/Dockerfile`).
 
 ```bash
@@ -42,9 +57,9 @@ scripts/dev.sh test    # unit tests (core, features, parsing, Fake backend) + SA
 scripts/dev.sh e2e     # APPL_DB/CONFIG_DB in, SAI objects and route responses out; shadow mode and compare
 ```
 
-### Linux / WSL without a lab
+### Portable CMake build without SONiC libraries
 
-For offline testing use a C++20 toolchain, CMake, GoogleTest, nlohmann-json,
+For a subset of the tests without the driver executable, use a C++20 toolchain, CMake, GoogleTest, nlohmann-json,
 Python 3 and IPv4/IPv6 loopback. Use a separate build directory so this option
 does not affect the normal SONiC build.
 
@@ -89,8 +104,8 @@ docker cp tools/lab/sd-qos.py clab-fabric-spine1:/tmp/ &&
 
 Results are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#validation-on-sonic-vs).
 
-In `docker-sonic-vs:sd` the container env `SD_MODE` chooses `replace`
-(default), `shadow` or `off` (stock orchagent and syncd). labctl applies
+In `docker-sonic-vs:sd` the default `SD_MODE=off` runs stock orchagent and syncd.
+Explicitly select `shadow` for observation or `replace` on an isolated test node. labctl applies
 `SONIC_IMAGE` to every switch, so all switches run the `:sd` image and the ones
 not under test get `SD_MODE=off`.
 

@@ -4,15 +4,21 @@
 set -euo pipefail
 export MAKEFLAGS="-s V=0"
 
-JOBS=$(nproc)
+JOBS=${JOBS:-4}
 mkdir -p /src && cd /src
 
-for repo in sonic-swss-common sonic-sairedis; do
-    [ -d "$repo" ] || git clone "https://github.com/sonic-net/$repo.git"
-done
-git -C sonic-swss-common checkout -q "${SWSS_COMMON_SHA}"
-git -C sonic-sairedis checkout -q "${SAIREDIS_SHA}"
-git -C sonic-sairedis submodule update --init SAI
+fetch() {
+    local dir=$1 repo=$2 sha=$3
+    git init -q "$dir"
+    for i in 1 2 3; do
+        git -C "$dir" -c http.version=HTTP/1.1 fetch --no-tags --depth 1 "https://github.com/$repo.git" "$sha" && break
+        sleep "$i"
+    done
+    git -C "$dir" checkout -q --detach "$sha"
+}
+fetch sonic-swss-common sonic-net/sonic-swss-common "$SWSS_COMMON_SHA"
+fetch sonic-sairedis sonic-net/sonic-sairedis "$SAIREDIS_SHA"
+fetch sonic-sairedis/SAI opencomputeproject/SAI "$(git -C sonic-sairedis rev-parse HEAD:SAI)"
 
 mkdir -p /usr/include/sai
 cp sonic-sairedis/SAI/inc/*.h sonic-sairedis/SAI/experimental/*.h /usr/include/sai/
@@ -36,7 +42,8 @@ cd /src/sonic-sairedis
 ./autogen.sh
 ./configure --prefix=/usr --with-sai=vs --disable-syncd --disable-python2 \
     --with-swss-common-inc=/usr/include/swss --with-swss-common-lib=/usr/lib
-make -C meta saimeta-gen
+make -C SAI/meta xml saiattrversion.h
+(cd SAI/meta && perl -I. parse.pl -A)
 make -j"${JOBS}" -C meta libsaimetadata.la
 make -j"${JOBS}" -C meta libsaimeta.la
 make -C meta install-libLTLIBRARIES

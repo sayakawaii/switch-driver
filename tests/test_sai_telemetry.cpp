@@ -53,6 +53,7 @@ sai_status_t create(sai_object_id_t* out, sai_object_id_t, uint32_t n, const sai
         EXPECT_EQ(a[2].value.u64, 1000u);
         EXPECT_EQ(a[3].value.u64, 100u);
     } else if constexpr (T == SAI_OBJECT_TYPE_TAM_EVENT) {
+#if SD_TAM_FILTERS
         EXPECT_EQ(a[0].value.s32, SAI_TAM_EVENT_TYPE_PACKET_DROP);
         auto list = a[4].value.s32list;
         calls.reasons[*out].assign(list.list, list.list + list.count);
@@ -62,6 +63,9 @@ sai_status_t create(sai_object_id_t* out, sai_object_id_t, uint32_t n, const sai
         } else {
             EXPECT_EQ(a[4].id, SAI_TAM_EVENT_ATTR_IN_DROP_REASON);
         }
+#else
+        ADD_FAILURE() << "must not install unfiltered TAM events";
+#endif
     } else if constexpr (T == SAI_OBJECT_TYPE_TAM) {
         auto list = a[0].value.objlist;
         calls.active.assign(list.list, list.list + list.count);
@@ -193,6 +197,7 @@ TEST_F(SaiTelemetry, PortRatesSharedChannelAndRollback) {
     EXPECT_EQ(p.create(first).code, Code::Unimplemented);
 }
 
+#if SD_TAM_FILTERS
 TEST_F(SaiTelemetry, TamFiltersReplaceAndPreserveOtherSessions) {
     StandardDropProgrammer p(ctx);
     Change c{Op::Create, "global", DropMonitor{"tam", {"forwarding_exception", "buffer_full", "policy_drop"}, true}};
@@ -244,5 +249,14 @@ TEST_F(SaiTelemetry, TamFailureUnwindsEveryStage) {
     caps.dropMonitor = DropMonitorMethod::Mod;
     EXPECT_EQ(p.create(c).code, Code::Unimplemented);
 }
+#else
+TEST_F(SaiTelemetry, MissingReasonFiltersRejectWithoutCreatingObjects) {
+    StandardDropProgrammer p(ctx);
+    Change c{Op::Create, "global", DropMonitor{"tam", {"buffer_full"}, true}};
+    EXPECT_EQ(p.create(c).code, Code::Unimplemented);
+    EXPECT_TRUE(calls.objects.empty());
+    EXPECT_EQ(calls.sessions, std::vector<sai_object_id_t>{42});
+}
+#endif
 
 }  // namespace

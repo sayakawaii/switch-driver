@@ -1,19 +1,23 @@
 #!/usr/bin/env bash
-# Starts a local redis on SONiC's default socket and installs the database
-# config where swss-common and libsaivs look for it. Idempotent.
+# Launched by run.sh in the foreground. Never reuse a socket, database or
+# configuration from a running host, even if the test fails to start.
 set -euo pipefail
-
 HERE=$(cd "$(dirname "$0")" && pwd)
-mkdir -p /var/run/redis/sonic-db
-cp "$HERE/database_config.json" /var/run/redis/sonic-db/database_config.json
-
-if ! redis-cli -s /var/run/redis/redis.sock ping >/dev/null 2>&1; then
-    redis-server --daemonize yes --port 6379 --unixsocket /var/run/redis/redis.sock --unixsocketperm 777 \
-        --save "" --appendonly no --databases 16 --logfile /tmp/redis.log --notify-keyspace-events AKE
-    for _ in $(seq 50); do
-        redis-cli -s /var/run/redis/redis.sock ping >/dev/null 2>&1 && break
-        sleep 0.1
-    done
+if [[ $# != 1 || ! $1 =~ ^/tmp/sd-e2e\.[[:alnum:]]+$ || ! -O $1 || -L $1 || ! -d $1 ]]; then
+    echo "Run tools/e2e/run.sh to create an isolated test directory." >&2
+    exit 2
 fi
-redis-cli -s /var/run/redis/redis.sock config set notify-keyspace-events AKE >/dev/null
-redis-cli -s /var/run/redis/redis.sock flushall >/dev/null
+umask 077
+python3 - "$HERE/database_config.json" "$1" <<'PY'
+import json, sys
+from pathlib import Path
+root = Path(sys.argv[2])
+if (root / "redis.sock").exists() or (root / "dump.rdb").exists():
+    raise SystemExit("refusing to reuse Redis state")
+cfg = json.loads(Path(sys.argv[1]).read_text())
+cfg["INSTANCES"]["redis"].update(port=0, unix_socket_path=str(root / "redis.sock"))
+with (root / "database_config.json").open("x") as f:
+    json.dump(cfg, f)
+PY
+exec redis-server --port 0 --unixsocket "$1/redis.sock" --unixsocketperm 700 \
+    --dir "$1" --save "" --appendonly no --databases 16 --notify-keyspace-events AKE

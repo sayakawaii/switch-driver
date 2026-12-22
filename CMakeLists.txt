@@ -22,6 +22,31 @@ find_package(Threads REQUIRED)
 find_package(nlohmann_json REQUIRED)
 
 set(SAI_INCLUDE_DIR /usr/include/sai CACHE PATH "SAI headers")
+set(SD_VENDOR_SAI "" CACHE FILEPATH "Private SAI library, built against SAI_INCLUDE_DIR")
+set(SD_VENDOR_ADAPTER "" CACHE FILEPATH "Optional private programmer factory source")
+if(SD_VENDOR_SAI AND (SD_PORTABLE OR SD_BUNDLE))
+    message(FATAL_ERROR "Vendor builds cannot use VS bundles or portable mode")
+endif()
+if(SD_VENDOR_ADAPTER AND NOT SD_VENDOR_SAI)
+    message(FATAL_ERROR "A private adapter requires SD_VENDOR_SAI")
+endif()
+if(EXISTS "${SAI_INCLUDE_DIR}/sai.h")
+    # Probe the actual header set: vendors may backport individual extensions.
+    include(CheckCXXSourceCompiles)
+    set(CMAKE_REQUIRED_INCLUDES "${SAI_INCLUDE_DIR};${SAI_INCLUDE_DIR}/../experimental")
+    unset(SD_TAM_FILTERS CACHE)
+    check_cxx_source_compiles("#include <sai.h>
+    int main(){return int(SAI_TAM_EVENT_ATTR_PACKET_DROP_TYPE) +
+      int(SAI_TAM_EVENT_ATTR_IN_DROP_REASON) + int(SAI_TAM_EVENT_ATTR_BUFFER_DROP_REASON) +
+      int(SAI_PACKET_DROP_TYPE_INGRESS) + int(SAI_PACKET_DROP_TYPE_BUFFER) +
+      int(SAI_BUFFER_DROP_REASON_ANY);}" SD_TAM_FILTERS)
+    unset(CMAKE_REQUIRED_INCLUDES)
+    if(SD_TAM_FILTERS)
+        add_compile_definitions(SD_TAM_FILTERS=1)
+    else()
+        message(STATUS "No standard TAM reason filters: refusing unfiltered hardware monitoring")
+    endif()
+endif()
 
 # Pure logic, no external dependencies beyond header-only json.
 add_library(sd_core
@@ -77,6 +102,9 @@ find_package(Python3 COMPONENTS Interpreter REQUIRED)
 add_test(NAME telemetry_udp COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/telemetry_udp.py
                                   $<TARGET_FILE:sd-exporter>)
 set_tests_properties(telemetry_udp PROPERTIES TIMEOUT 30)
+add_test(NAME review COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/tests/test_review.py)
+add_test(NAME node_management COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/tests/test_node.py)
+set_tests_properties(review node_management PROPERTIES TIMEOUT 60)
 
 if(SD_PORTABLE)
     # Use the real programmer code with stubbed SAI method tables when
@@ -95,7 +123,15 @@ if(SD_PORTABLE)
 endif()
 
 find_library(SWSSCOMMON swsscommon REQUIRED)
-find_library(SAIVS saivs REQUIRED)
+if(SD_VENDOR_SAI)
+    if(NOT EXISTS "${SD_VENDOR_SAI}" OR NOT EXISTS "${SAI_INCLUDE_DIR}/saiversion.h")
+        message(FATAL_ERROR "Supply the matching vendor library and headers")
+    endif()
+    set(SAIVS "${SD_VENDOR_SAI}")
+    add_compile_definitions(SD_VENDOR_SAI=1)
+else()
+    find_library(SAIVS saivs REQUIRED)
+endif()
 find_library(HIREDIS hiredis REQUIRED)
 target_compile_definitions(sd-exporter PRIVATE SD_WITH_SYSDB)
 target_link_libraries(sd-exporter PRIVATE ${SWSSCOMMON} ${HIREDIS})
@@ -112,7 +148,11 @@ add_library(sd_hw_sai
     src/hw/sai/programmers/dropmon/standard.cpp
     src/hw/sai/programmers/qos/standard.cpp
     src/hw/sai/programmers/qos/tomahawk.cpp)
-target_include_directories(sd_hw_sai PUBLIC ${SAI_INCLUDE_DIR})
+target_include_directories(sd_hw_sai PUBLIC ${SAI_INCLUDE_DIR} ${SAI_INCLUDE_DIR}/../experimental)
+if(SD_VENDOR_ADAPTER)
+    target_sources(sd_hw_sai PRIVATE "${SD_VENDOR_ADAPTER}")
+    target_compile_definitions(sd_hw_sai PRIVATE SD_VENDOR_ADAPTER=1)
+endif()
 target_link_libraries(sd_hw_sai PUBLIC sd_core ${SAIVS} ${SWSSCOMMON})
 
 add_library(sd_sysdb src/sysdb/parse.cpp src/sysdb/Source.cpp src/sysdb/ResultWriter.cpp)
@@ -132,6 +172,11 @@ install(PROGRAMS tools/route_status.py DESTINATION bin RENAME sd-route-status)
 target_sources(sd_unit_tests PRIVATE tests/test_parse.cpp)
 target_link_libraries(sd_unit_tests PRIVATE sd_sysdb)
 
+# Never launch VS integration tests against a real hardware library.
+if(SD_VENDOR_SAI)
+    return()
+endif()
+
 add_executable(sd_sai_tests tests/test_sai.cpp tests/test_sai_telemetry.cpp)
 target_link_libraries(sd_sai_tests PRIVATE sd_hw_sai GTest::gtest_main)
 # Private Unix sockets keep tests off the host's SONiC databases.
@@ -148,3 +193,6 @@ target_link_libraries(sd_feedback_tests PRIVATE sd_sysdb sd_hw_fake GTest::gtest
 add_test(NAME feedback_batch COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/tests/telemetry_db.py
                                     --isolated-tests $<TARGET_FILE:sd_feedback_tests>)
 set_tests_properties(feedback_batch PROPERTIES TIMEOUT 60)
+add_test(NAME restore COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/tests/test_restore.py
+                             $<TARGET_FILE:switch-driver> $<TARGET_FILE:sd-appl-write>)
+set_tests_properties(restore PROPERTIES TIMEOUT 60)

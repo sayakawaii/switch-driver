@@ -30,6 +30,9 @@ const std::vector<FeatureInfo>& saiFeatures() {
 }
 
 std::unique_ptr<Programmer> makeProgrammer(const std::string& feature, const std::string& impl, SaiContext& ctx) {
+#ifdef SD_VENDOR_ADAPTER
+    if (auto p = makeVendorProgrammer(feature, impl, ctx)) return p;
+#endif
     using Factory = std::function<std::unique_ptr<Programmer>(SaiContext&)>;
     auto placeholder = [](std::string reason) -> Factory {
         return [reason](SaiContext& c) { return std::make_unique<PlaceholderProgrammer>(c, reason); };

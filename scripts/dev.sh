@@ -19,11 +19,11 @@ IMAGE=${SD_IMAGE:-switch-driver-dev:latest}
 BOOKWORM_IMAGE=${SD_BOOKWORM_IMAGE:-switch-driver-bookworm:latest}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 
-# Runs as root (redis and the SONiC db config live under /var/run), then hands
-# the build output back to the calling user.
+# Return ownership of the build output to the caller even after test failures.
 run() {
     local image=$1 cmd=$2
-    docker run --rm -i $([ -t 0 ] && echo -t) -v "$ROOT":/work -w /work "$image" \
+    docker run --rm -i $([ -t 0 ] && echo -t) --network none -e JOBS="${JOBS:-4}" \
+        -e SD_VERSION="${SD_VERSION:-}" -v "$ROOT":/work -w /work "$image" \
         bash -c "$cmd; rc=\$?; chown -R $(id -u):$(id -g) build build-bookworm dist 2>/dev/null; exit \$rc"
 }
 
@@ -32,19 +32,26 @@ BUILD='cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug >/dev/null && cmake
 case "${1:-build}" in
     image|image-bookworm)
         [ "$1" = image ] && { img=$IMAGE; file=Dockerfile; } || { img=$BOOKWORM_IMAGE; file=Dockerfile.bookworm; }
-        docker build --build-arg http_proxy="${http_proxy:-}" --build-arg https_proxy="${https_proxy:-}" \
+        docker build --network="${SD_BUILD_NETWORK:-default}" \
+            --build-arg http_proxy="${http_proxy:-}" --build-arg https_proxy="${https_proxy:-}" \
             -t "$img" -f "$ROOT/docker/$file" "$ROOT/docker"
         ;;
     build) run "$IMAGE" "$BUILD" ;;
     test) run "$IMAGE" "$BUILD && cd build && ctest --output-on-failure" ;;
     e2e) run "$IMAGE" "$BUILD && tools/e2e/run.sh" ;;
     shell) run "$IMAGE" bash ;;
-    bundle) run "$BOOKWORM_IMAGE" "scripts/bundle.sh" ;;
+    bundle)
+        if [[ -z ${SD_VERSION:-} ]]; then
+            SD_VERSION=$(git -C "$ROOT" rev-parse --short=12 HEAD)
+            if [[ -n $(git -C "$ROOT" status --porcelain) ]]; then SD_VERSION+="-local"; fi
+        fi
+        run "$BOOKWORM_IMAGE" "bash scripts/bundle.sh" ;;
     bundle-check)
         vs=${2:-docker-sonic-vs:202511}
-        docker run --rm -v "$ROOT/dist":/dist:ro --entrypoint bash "$vs" -c '
+        file=$(bash "$ROOT/scripts/bundle-path.sh")
+        docker run --network none --rm -v "$file":/bundle.tar.gz:ro --entrypoint bash "$vs" -c '
             set -e
-            tar -C / -xzf /dist/switch-driver-bookworm.tar.gz
+            tar -C / -xzf /bundle.tar.gz
             echo "== $(cat /etc/debian_version) $(grep build_version /etc/sonic/sonic_version.yml)"
             out=$(ldd /opt/switch-driver/bin/switch-driver)
             echo "$out" | grep -E "swsscommon|sai|boost|hiredis|zmq|nl-|not found"
@@ -61,8 +68,10 @@ case "${1:-build}" in
         tag=${3:-docker-sonic-vs:sd}
         ctx=$(mktemp -d)
         trap 'rm -rf "$ctx"' EXIT
-        cp "$ROOT/dist/switch-driver-bookworm.tar.gz" "$ROOT"/tools/sonic-vs/{Dockerfile,sd-orchagent.sh,sd-syncd.sh} "$ctx/"
-        docker build --build-arg BASE="$base" -t "$tag" "$ctx"
+        file=$(bash "$ROOT/scripts/bundle-path.sh")
+        cp "$file" "$ctx/switch-driver-bookworm.tar.gz"
+        cp "$ROOT"/tools/sonic-vs/{Dockerfile,sd-orchagent.sh,sd-syncd.sh} "$ctx/"
+        docker build --network none --build-arg BASE="$base" -t "$tag" "$ctx"
         ;;
     *) sed -n '2,15p' "$0"; exit 2 ;;
 esac

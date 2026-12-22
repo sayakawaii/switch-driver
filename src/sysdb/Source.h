@@ -31,6 +31,7 @@ public:
     void addTo(swss::Select& sel);
     bool owns(swss::Selectable* s) const;
     size_t drain(swss::Selectable* s);
+    void restore();
 
 private:
     struct Input {
@@ -40,6 +41,9 @@ private:
     };
 
     core::FwdCore& core_;
+    swss::DBConnector& applDb_;
+    size_t applCount_ = 0;
+    ApplMode mode_;
     std::vector<Input> inputs_;
 };
 

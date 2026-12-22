@@ -1,0 +1,6 @@
+# Tested Linux development stack. Do not mix a vendor SAI with these VS libraries.
+SWSS_COMMON_SHA=46f427bf153677fc3536fd46d00cf1cf80f67f42
+SAIREDIS_SHA=9ed162a39bedd4b643bfac9eb43a0039d62af09c
+SAI_SHA=5664fda1e55bc7d3ce95505c04b59e32f6d8c3a1
+SAI_VERSION=1.19.2
+PREFIX_REVISION=1

@@ -1,0 +1,154 @@
+name: Driver validation and packaging
+
+on:
+  pull_request:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      package:
+        description: Build the versioned VS bundle and standalone Shadow image as artifacts
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  JOBS: '2'
+
+jobs:
+  validate:
+    name: Ubuntu 22.04 / ${{ matrix.profile }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [lite, full]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Prefer Jammy's Python and compiler over unrelated hosted toolchains.
+      - run: echo /usr/bin >> "$GITHUB_PATH"
+
+      - name: Bootstrap from a clean cache and run CTest
+        run: ./install.sh --${{ matrix.profile }}
+
+      - name: Verify the recorded profile
+        run: |
+          test "$(cat build/.sd-profile)" = "${{ matrix.profile }}"
+          ./sd doctor
+
+      - name: Report regression tests
+        if: matrix.profile == 'lite'
+        run: python3 -B tests/test_review.py
+
+      - name: Check compatibility with public SAI 1.16.1 headers
+        if: matrix.profile == 'full'
+        run: ./sd check-sai
+
+      - name: Verify virtual SAI checkpoint recovery in a second process
+        if: matrix.profile == 'full'
+        run: ./sd warm-probe 2>&1 | tee build/warm-probe.log
+
+      # This uses a synthetic upstream ASIC_DB fixture and an actual VS Shadow
+      # dump. The metrics are from isolated local Redis, Fake and loopback tests.
+      - name: Run isolated E2E and require fresh measured evidence
+        if: matrix.profile == 'full'
+        env:
+          SD_SAMPLES: '100'
+        run: |
+          ./sd demo --strict
+          test -s build/review/index.html
+          test -s build/review/report.json
+          test -s build/review/ctest.xml
+          git rev-parse HEAD > build/review/commit.txt
+          jq -e '
+            (.tests | length > 0 and all(.status == "pass")) and
+            (.routes | length > 0) and
+            (.telemetry | length == 2 and all(.count > 0)) and
+            .metrics.samples.value == 100
+          ' build/review/evidence.json
+
+      - name: Upload isolated validation report
+        if: matrix.profile == 'full'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: driver-review-${{ github.sha }}
+          path: |
+            build/review/index.html
+            build/review/report.json
+            build/review/evidence.json
+            build/review/ctest.xml
+            build/review/commit.txt
+            build/e2e/asic.json
+            build/e2e/driver.json
+            build/warm-probe.log
+          if-no-files-found: error
+          retention-days: 14
+
+  package:
+    name: Bookworm bundle and Shadow image
+    needs: validate
+    if: >-
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+      (github.event_name == 'workflow_dispatch' && inputs.package)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build, test and verify the versioned bundle
+        run: |
+          test -z "$(git status --porcelain)"
+          ./sd package
+          version=$(git rev-parse --short=12 HEAD)
+          echo "SD_REVISION=$version" >> "$GITHUB_ENV"
+          cd dist
+          sha256sum -c "switch-driver-bookworm-$version.tar.gz.sha256"
+          test "$(tar -xOzf "switch-driver-bookworm-$version.tar.gz" opt/switch-driver/VERSION)" = "$version"
+
+      - name: Smoke-test isolated runtime and save a Docker archive
+        run: |
+          image="switch-driver:$SD_REVISION"
+          ./sd image "$image"
+          opts=(--rm --network none --read-only --cap-drop ALL)
+          docker run "${opts[@]}" "$image" version | tee dist/version.txt
+          grep -Fx "$SD_REVISION" dist/version.txt
+          grep -F 'library=vs' dist/version.txt
+          docker run "${opts[@]}" "$image" status --help
+          bash tests/smoke_runtime.sh "$image"
+          # With no mounted SONiC DB config the default Shadow command must stop.
+          rc=0
+          timeout 20 docker run "${opts[@]}" "$image" >"$RUNNER_TEMP/driver-start.log" 2>&1 || rc=$?
+          test "$rc" = 2
+          grep -F 'Mount a readable SONiC DB config' "$RUNNER_TEMP/driver-start.log"
+          cd dist
+          archive="switch-driver-shadow-$SD_REVISION.docker.tar.gz"
+          docker image save "$image" | gzip -1 > "$archive"
+          gzip -t "$archive"
+          sha256sum "$archive" > "$archive.sha256"
+
+      # No release or registry write permission. A maintainer can take the
+      # tested files from the run and publish them separately if desired.
+      - name: Upload release candidate files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: switch-driver-linux-amd64-${{ github.sha }}
+          path: |
+            dist/switch-driver-bookworm-*.tar.gz*
+            dist/switch-driver-shadow-*.docker.tar.gz*
+            dist/version.txt
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30

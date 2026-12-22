@@ -2,9 +2,9 @@
 # Build context: dist/switch-driver-bookworm.tar.gz plus this directory (scripts/dev.sh image-vs).
 #
 # SD_MODE (container env) picks who drives the ASIC:
-#   replace  switch-driver runs as the "orchagent" program, syncd is idle (default)
+#   replace  switch-driver runs as the "orchagent" program, syncd is idle
 #   shadow   stock orchagent + syncd, switch-driver watches next to them
-#   off      stock image behaviour
+#   off      stock image behaviour (default)
 ARG BASE=docker-sonic-vs:202511
 FROM ${BASE}
 
@@ -18,4 +18,4 @@ RUN chmod +x /usr/bin/sd-orchagent.sh /usr/bin/sd-syncd.sh \
  && grep -q '^command=/usr/bin/sd-syncd.sh$' /etc/supervisor/conf.d/supervisord.conf \
  && /opt/switch-driver/bin/switch-driver --help 2>&1 | grep -q -- --mode
 
-ENV SD_MODE=replace
+ENV SD_MODE=off

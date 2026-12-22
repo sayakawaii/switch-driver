@@ -87,6 +87,14 @@ Status SaiHwSwitch::initSwitch() {
     g_instance = this;
     if (auto s = sai_api_initialize(0, &g_services); s != SAI_STATUS_SUCCESS) return fromSai(s, "api initialize");
     initialized_ = true;
+    // libsaivs requires an initialized API even for the version query.
+    // Reject a mismatched library before obtaining function tables or
+    // creating a switch, including when a vendor SDK is linked.
+    sai_api_version_t version{};
+    if (sai_query_api_version(&version) != SAI_STATUS_SUCCESS || version != SAI_API_VERSION) {
+        return Status::error(Code::InvalidParam, "SAI API mismatch: headers " +
+            std::to_string(SAI_API_VERSION) + ", library " + std::to_string(version));
+    }
 
     auto& api = ctx_.api;
     struct ApiSlot {

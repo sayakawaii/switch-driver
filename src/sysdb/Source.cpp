@@ -1,6 +1,7 @@
 #include "sysdb/Source.h"
 
 #include <deque>
+#include <stdexcept>
 
 #include <swss/consumerstatetable.h>
 #include <swss/subscriberstatetable.h>
@@ -8,7 +9,7 @@
 namespace sd::sysdb {
 
 Source::Source(swss::DBConnector& applDb, swss::DBConnector& configDb, ApplMode mode, core::FwdCore& core)
-    : core_(core) {
+    : core_(core), applDb_(applDb), mode_(mode) {
     // PORT_TABLE as portsyncd/portmgrd write it, not CONFIG_DB PORT: portsyncd only
     // accepts a port netdev once the port is in the consumed APPL_DB PORT_TABLE.
     const std::pair<const char*, Handler> appl[] = {
@@ -27,6 +28,7 @@ Source::Source(swss::DBConnector& applDb, swss::DBConnector& configDb, ApplMode 
         }
         inputs_.push_back({table, std::move(c), handler});
     }
+    applCount_ = inputs_.size();
     const std::pair<const char*, Handler> config[] = {
         {"DSCP_TO_TC_MAP", applyDscpToTc},
         {"TC_TO_QUEUE_MAP", applyTcToQueue},
@@ -45,6 +47,37 @@ Source::Source(swss::DBConnector& applDb, swss::DBConnector& configDb, ApplMode 
 }
 
 Source::~Source() = default;
+
+// Called once per new set of subscriptions, before the first reconcile.
+void Source::restore() {
+    if (mode_ != ApplMode::Consume) throw std::logic_error("restore requires consumer mode");
+    // SCAN may repeat rows. The input handlers apply idempotent SETs.
+    for (size_t i = 0; i < applCount_; ++i) {
+        auto& input = inputs_[i];
+        swss::Table table(&applDb_, input.table);
+        std::string prefix = input.table + table.getTableNameSeparator();
+        std::string pattern = prefix + "*";
+        int cursor = 0;
+        do {
+            auto page = applDb_.scan(cursor, pattern.c_str(), 256);
+            cursor = page.first;
+            for (const auto& name : page.second) {
+                if (!name.starts_with(prefix)) throw std::runtime_error("invalid restore key");
+                auto key = name.substr(prefix.size());
+                core::FieldValues fields;
+                if (table.get(key, fields)) input.handler(core_.intent(), key, "SET", fields);
+            }
+        } while (cursor);
+    }
+    // CONFIG_DB subscribers carry their initial snapshots. Pending deletes
+    // queued during downtime must supersede materialized APPL_DB entries.
+    for (unsigned pass = 0; pass < 4096; ++pass) {
+        size_t n = 0;
+        for (auto& in : inputs_) n += drain(in.consumer.get());
+        if (!n) return;
+    }
+    throw std::runtime_error("restore queue did not quiesce");
+}
 
 void Source::addTo(swss::Select& sel) {
     for (auto& in : inputs_) sel.addSelectable(in.consumer.get());

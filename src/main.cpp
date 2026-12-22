@@ -29,6 +29,9 @@ volatile std::sig_atomic_t g_stop = 0;
 
 void onSignal(int) { g_stop = 1; }
 
+volatile std::sig_atomic_t g_reload = 0;
+void onReload(int) { g_reload = 1; }
+
 void usage() {
     std::fprintf(stderr,
                  "usage: switch-driver [--mode normal|shadow|replace] [--backend sai|fake]\n"
@@ -37,6 +40,7 @@ void usage() {
                  "                     [--db-config PATH] [--fake-capacity route=N]\n"
                  "                     [--route-audit-interval SECONDS] (0 disables readback)\n"
                  "                     [--dump PATH] [--dump-json PATH]\n"
+                 "                     [--restore] [--sai-version]\n"
                  "  normal   consume APPL_DB and publish route responses (default)\n"
                  "  shadow   watch APPL_DB next to orchagent, program a private SAI instance, write nothing\n"
                  "  replace  run instead of orchagent and syncd: normal plus port oper status handling\n");
@@ -98,6 +102,7 @@ int main(int argc, char** argv) {
     std::string dumpPath, jsonPath;
     size_t routeCapacity = 0;
     unsigned auditInterval = 0;
+    bool restore = false;
 
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
@@ -109,7 +114,26 @@ int main(int argc, char** argv) {
             return argv[++i];
         };
         std::string k, v;
-        if (arg == "--db-config") {
+        if (arg == "--help") {
+            usage();
+            return 0;
+        } else if (arg == "--sai-version") {
+#ifdef SD_TAM_FILTERS
+            const char* filters = "yes";
+#else
+            const char* filters = "no";
+#endif
+#ifdef SD_VENDOR_SAI
+            const char* library = "vendor";
+#else
+            const char* library = "vs";
+#endif
+            std::printf("SAI headers=%d.%d.%d library=%s tam_reason_filters=%s\n",
+                        SAI_MAJOR, SAI_MINOR, SAI_REVISION, library, filters);
+            return 0;
+        } else if (arg == "--restore") {
+            restore = true;
+        } else if (arg == "--db-config") {
             dbConfig = next();
         } else if (arg == "--backend") {
             backend = next();
@@ -142,7 +166,7 @@ int main(int argc, char** argv) {
             return 2;
         }
     }
-    if (mode != "normal" && mode != "shadow" && mode != "replace") {
+    if ((mode != "normal" && mode != "shadow" && mode != "replace") || (restore && mode == "shadow")) {
         usage();
         return 2;
     }
@@ -160,6 +184,24 @@ int main(int argc, char** argv) {
 
     std::signal(SIGINT, onSignal);
     std::signal(SIGTERM, onSignal);
+
+    if (restore) std::signal(SIGUSR1, onReload);
+#ifdef SD_VENDOR_SAI
+    // A vendor library has no private VS instance. Never run it as a shadow.
+    if (backend == "sai") {
+        if (mode != "replace" || platformArg.find('/') == std::string::npos ||
+            platform.caps.chip == "vs" || saiProfilePath.empty()) {
+            SD_ERR("vendor SAI needs an explicit platform file, --sai-profile and --mode replace");
+            return 2;
+        }
+        for (const auto& [_, value] : platform.saiProfile) {
+            if (value.find("placeholder") != std::string::npos) {
+                SD_ERR("refusing a placeholder hardware profile");
+                return 2;
+            }
+        }
+    }
+#endif
 
     swss::SonicDBConfig::initialize(dbConfig);
     swss::DBConnector applDb("APPL_DB", 0);
@@ -204,24 +246,50 @@ int main(int argc, char** argv) {
     sd::core::FwdCore core(*hw, writer.get());
     sd::core::RouteAuditor auditor;
     unsigned auditTicks = 0;
-    sd::sysdb::Source source(applDb, configDb,
-                             mode == "shadow" ? sd::sysdb::Source::ApplMode::Subscribe
-                                              : sd::sysdb::Source::ApplMode::Consume,
-                             core);
     swss::Table portTable(&applDb, "PORT_TABLE");
-
-    swss::Select sel;
-    source.addTo(sel);
     swss::SelectableTimer retryTimer(timespec{1, 0});
-    sel.addSelectable(&retryTimer);
-    sel.addSelectable(&portEvent);
+    std::unique_ptr<sd::sysdb::Source> source;
+    std::unique_ptr<swss::Select> sel;
+    auto subscribe = [&] {
+        sel.reset();
+        source = std::make_unique<sd::sysdb::Source>(applDb, configDb,
+            mode == "shadow" ? sd::sysdb::Source::ApplMode::Subscribe
+                             : sd::sysdb::Source::ApplMode::Consume, core);
+        sel = std::make_unique<swss::Select>();
+        source->addTo(*sel);
+        sel->addSelectable(&retryTimer);
+        sel->addSelectable(&portEvent);
+    };
+    auto reconcile = [&] {
+        core.reconcile();
+        if (!dumpPath.empty()) writeFile(dumpPath, textDump(core.programmed(), sai));
+        if (!jsonPath.empty()) writeFile(jsonPath, sd::core::toJson(core.programmed()));
+    };
+    subscribe();
     retryTimer.start();
+    if (restore) {
+        source->restore();
+        reconcile();
+    }
 
     SD_INFO("switch-driver running, mode=%s backend=%s platform=%s", mode.c_str(), backend.c_str(),
             platform.name.c_str());
     while (!g_stop) {
+        if (g_reload) {
+            // Keep SAI and the programmed OID map alive. Reconstruct only
+            // subscriptions and intent, then apply the changed objects.
+            g_reload = 0;
+            subscribe();
+            auto down = std::move(core.intent().operDown);
+            core.intent() = {};
+            source->restore();
+            if (sai) core.intent().operDown.insert(down.begin(), down.end());
+            reconcile();
+            SD_INFO("warm input reload complete");
+            continue;
+        }
         swss::Selectable* s = nullptr;
-        int rc = sel.select(&s, 1000);
+        int rc = sel->select(&s, 1000);
         if (rc != swss::Select::OBJECT) continue;
 
         if (s == &portEvent) {
@@ -251,14 +319,12 @@ int main(int argc, char** argv) {
                 }
             }
             if (!core.hasPending()) continue;
-        } else if (source.owns(s)) {
+        } else if (source->owns(s)) {
             // A single pop may consume the whole batch. Remaining wake-ups
             // must not trigger a full reconciliation or rapid table-full retries.
-            if (source.drain(s) == 0) continue;
+            if (source->drain(s) == 0) continue;
         }
-        core.reconcile();
-        if (!dumpPath.empty()) writeFile(dumpPath, textDump(core.programmed(), sai));
-        if (!jsonPath.empty()) writeFile(jsonPath, sd::core::toJson(core.programmed()));
+        reconcile();
     }
     SD_INFO("switch-driver stopped");
     return 0;

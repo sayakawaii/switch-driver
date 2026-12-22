@@ -41,4 +41,7 @@ const std::vector<FeatureInfo>& saiFeatures();
 // nullptr when the feature or implementation is unknown.
 std::unique_ptr<Programmer> makeProgrammer(const std::string& feature, const std::string& impl, SaiContext& ctx);
 
+// Implemented in the private SDK tree. Return nullptr for standard fallback.
+std::unique_ptr<Programmer> makeVendorProgrammer(const std::string& feature, const std::string& impl, SaiContext& ctx);
+
 }  // namespace sd::hw

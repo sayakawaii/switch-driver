@@ -206,6 +206,6 @@ implementation of `HwSwitch`; the core does not change.
 - CoPP traps come from COPP_TABLE (coppmgrd) plus copporch's built-in TTL error
   trap; other traps orchagent adds by itself (for example per-feature traps
   enabled from CONFIG_DB) are not.
-- No warm reboot. `SwitchState` is plain data so it can be serialized later.
+- Input reconstruction and an independent SAI VS checkpoint probe are available. A vendor warm reboot with object adoption and live traffic is still unqualified. See [state recovery](state-loop.md#restart-and-rescan).
 - The bundle uses the node's `/usr/share/swss/*.lua` scripts (libswsscommon
   loads them from that fixed path).

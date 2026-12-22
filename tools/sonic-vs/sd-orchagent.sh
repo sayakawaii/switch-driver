@@ -13,10 +13,11 @@ mac() {
     echo "$m"
 }
 
-case "${SD_MODE:-replace}" in
+case "${SD_MODE:-off}" in
 replace)
     trap '' SIGHUP
-    exec "$SD" --mode replace --platform vs --sai-profile "$PROFILE" --mac "$(mac)" \
+    exec "$SD" --mode replace --restore --route-audit-interval "${SD_AUDIT_INTERVAL:-5}" \
+        --platform vs --sai-profile "$PROFILE" --mac "$(mac)" \
         --dump "$LOG_DIR/switch-driver.txt" --dump-json "$LOG_DIR/switch-driver.json"
     ;;
 shadow)

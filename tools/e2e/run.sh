@@ -1,22 +1,31 @@
 #!/usr/bin/env bash
 # End-to-end check: SONiC-format APPL_DB entries in, SAI objects and route
-# responses out. Run from the repo root inside the dev image after building.
+# responses out. Run from the repo root after a full virtual SAI build.
+# Optionally set SD_E2E_EXPORT to a directory for the stable Shadow snapshot
+# and its synthetic ASIC reference. The pair is published only after success.
 set -euo pipefail
+umask 077
+unset REDISCLI_AUTH
 
-BUILD=${BUILD:-build}
+BUILD=${BUILD:-${SD_BUILD:-build}}
 HERE=$(cd "$(dirname "$0")" && pwd)
-DUMP=/tmp/sd-dump.txt
-RESP=/tmp/sd-responses.txt
+RUN=""
 PID=""
 SUB=""
+REDIS_PID=""
+if ! "$BUILD/switch-driver" --sai-version | grep -q 'library=vs'; then
+    echo "e2e requires a virtual SAI build" >&2
+    exit 2
+fi
 
-W() { "$BUILD/sd-appl-write" "$@"; }
-R() { redis-cli -s /var/run/redis/redis.sock "$@"; }
+W() { "$BUILD/sd-appl-write" --db-config "$RUN/database_config.json" "$@"; }
+R() { redis-cli -s "$RUN/redis.sock" "$@"; }
 
 pass() { echo "  PASS  $1"; }
 fail() {
     echo "  FAIL  $1"
-    echo "--- driver log"; cat /tmp/sd.log
+    echo "--- driver log"; cat "$RUN/sd.log" 2>/dev/null || true
+    echo "--- Redis log"; cat "$RUN/redis.log" 2>/dev/null || true
     echo "--- dump"; cat "$DUMP" 2>/dev/null || true
     echo "--- responses"; cat "$RESP" 2>/dev/null || true
     exit 1
@@ -31,22 +40,36 @@ wait_for() {
 }
 
 start() {
-    "$HERE/redis-up.sh"
-    rm -f "$DUMP" "$RESP"
-    stdbuf -oL redis-cli -s /var/run/redis/redis.sock subscribe APPL_DB_ROUTE_TABLE_RESPONSE_CHANNEL >"$RESP" &
+    RUN=$(mktemp -d /tmp/sd-e2e.XXXXXXXX)
+    DUMP="$RUN/sd-dump.txt"
+    RESP="$RUN/sd-responses.txt"
+    JSON="$RUN/sd-shadow.json"
+    bash "$HERE/redis-up.sh" "$RUN" >"$RUN/redis.log" 2>&1 &
+    REDIS_PID=$!
+    wait_for "private Redis ready" "kill -0 $REDIS_PID && R ping | grep -qx PONG"
+    stdbuf -oL redis-cli --raw -s "$RUN/redis.sock" subscribe APPL_DB_ROUTE_TABLE_RESPONSE_CHANNEL >"$RESP" &
     SUB=$!
-    "$BUILD/switch-driver" --dump "$DUMP" "$@" >/tmp/sd.log 2>&1 &
+    wait_for "response subscriber ready" "grep -qx subscribe $RESP"
+    "$BUILD/switch-driver" --db-config "$RUN/database_config.json" --dump "$DUMP" --dump-json "$JSON" "$@" >"$RUN/sd.log" 2>&1 &
     PID=$!
-    for _ in $(seq 50); do grep -q "switch-driver running" /tmp/sd.log && break; sleep 0.1; done
-    grep -q "switch-driver running" /tmp/sd.log || fail "driver started"
+    wait_for "driver started" "grep -q 'switch-driver running' $RUN/sd.log"
 }
 
 stop() {
-    [ -n "$PID" ] && kill "$PID" && wait "$PID" || true
-    [ -n "$SUB" ] && kill "$SUB" 2>/dev/null && wait "$SUB" 2>/dev/null || true
-    PID=""; SUB=""
+    local id
+    for id in "$PID" "$SUB" "$REDIS_PID"; do
+        if [[ -n $id ]]; then
+            kill "$id" 2>/dev/null || true
+            wait "$id" 2>/dev/null || true
+        fi
+    done
+    if [[ $RUN =~ ^/tmp/sd-e2e\.[[:alnum:]]+$ && -O $RUN && ! -L $RUN ]]; then
+        rm -rf -- "$RUN"
+    fi
+    PID=""; SUB=""; REDIS_PID=""; RUN=""
 }
 trap stop EXIT
+trap 'exit 130' HUP INT TERM
 
 topology() {
     W INTF_TABLE Ethernet0 mtu=9100
@@ -89,13 +112,11 @@ wait_for "second route installed by retry after space frees up" installed 192.16
 stop
 
 echo "== Shadow mode: watch tables orchagent already consumed, write nothing, compare with ASIC_DB"
-JSON=/tmp/sd-shadow.json
 FIXTURE=tools/compare/testdata/asic_orchagent.json
-rm -f "$JSON"
 # What orchagent would have consumed already: final hashes, no KEY_SET entries.
 consumed() { local t=$1 k=$2; shift 2; R -n 0 hset "$t:$k" "$@" >/dev/null; }
 config() { local t=$1 k=$2; shift 2; R -n 4 hset "$t|$k" "$@" >/dev/null; }
-start --backend sai --mode shadow --dump-json "$JSON"
+start --backend sai --mode shadow
 consumed PORT_TABLE Ethernet0 lanes 1,2,3,4 admin_status up mtu 9100 speed 100000
 consumed PORT_TABLE Ethernet4 lanes 5,6,7,8 admin_status up mtu 9100 speed 100000
 consumed INTF_TABLE Ethernet0 mtu 9100
@@ -133,35 +154,54 @@ wait_for "ports bound by PORT_TABLE lanes with host interfaces" "has hostif Ethe
 has route 172.16.0.0/16 && fail "shadow must not pop ProducerStateTable entries" || pass "pending producer entry not taken"
 [ "$(R -n 14 dbsize)" = 0 ] && pass "nothing written to APPL_STATE_DB" || fail "nothing written to APPL_STATE_DB"
 grep -qx message "$RESP" && fail "no route responses published" || pass "no route responses published"
-grep -q "mode=shadow" /tmp/sd.log && ! ip link show Ethernet0 >/dev/null 2>&1 &&
+grep -q "mode=shadow" "$RUN/sd.log" && [[ ! -e /sys/class/net/Ethernet0 ]] &&
     pass "private SAI instance created no netdevs" || fail "private SAI instance created no netdevs"
 
-python3 tools/compare/compare.py --driver "$JSON" --asic "$FIXTURE" >/tmp/sd-compare.txt &&
+python3 tools/compare/compare.py --driver "$JSON" --asic "$FIXTURE" >"$RUN/sd-compare.txt" &&
     pass "compare: matches orchagent's ASIC_DB (allowlist absorbs default/link-local routes, loopback RIF)" ||
-    { cat /tmp/sd-compare.txt; fail "compare: matches orchagent's ASIC_DB"; }
+    { cat "$RUN/sd-compare.txt"; fail "compare: matches orchagent's ASIC_DB"; }
 
 # The same snapshot loaded into redis exercises the live collection path.
-python3 - "$FIXTURE" <<'EOF'
+python3 - "$FIXTURE" "$RUN/redis.sock" <<'EOF'
 import json, subprocess, sys
 data = json.load(open(sys.argv[1]))
 for db, table in ((1, data["asic"]), (2, data["counters"])):
     for key, fields in table.items():
         args = [x for kv in fields.items() for x in kv]
         if args:
-            subprocess.run(["redis-cli", "-s", "/var/run/redis/redis.sock", "-n", str(db), "hset", key, *args],
+            subprocess.run(["redis-cli", "-s", sys.argv[2], "-n", str(db), "hset", key, *args],
                            check=True, capture_output=True)
 EOF
-python3 tools/compare/compare.py --driver "$JSON" --redis "redis-cli -s /var/run/redis/redis.sock" >/tmp/sd-compare.txt &&
+python3 tools/compare/compare.py --driver "$JSON" --redis "redis-cli -s $RUN/redis.sock" >"$RUN/sd-compare.txt" &&
     pass "compare: live ASIC_DB collection through redis-cli" ||
-    { cat /tmp/sd-compare.txt; fail "compare: live ASIC_DB collection"; }
+    { cat "$RUN/sd-compare.txt"; fail "compare: live ASIC_DB collection"; }
+
+if [[ -n ${SD_E2E_EXPORT:-} ]]; then
+    cp "$JSON" "$RUN/verified.json"
+    python3 tools/compare/compare.py --driver "$RUN/verified.json" --asic "$FIXTURE"
+fi
 
 R -n 0 del "ROUTE_TABLE:192.168.0.0/24" >/dev/null
 wait_for "orchagent-side route delete followed" "! has route 192.168.0.0/24"
-if python3 tools/compare/compare.py --driver "$JSON" --asic "$FIXTURE" >/tmp/sd-compare.txt; then
+if python3 tools/compare/compare.py --driver "$JSON" --asic "$FIXTURE" >"$RUN/sd-compare.txt"; then
     fail "compare: detects a missing route"
 else
-    grep -q "only-in-asic    route 192.168.0.0/24 nhg Ethernet0|10.0.0.1,Ethernet4|10.0.0.3" /tmp/sd-compare.txt &&
-        pass "compare: detects a missing route" || { cat /tmp/sd-compare.txt; fail "compare: detects a missing route"; }
+    grep -q "only-in-asic    route 192.168.0.0/24 nhg Ethernet0|10.0.0.1,Ethernet4|10.0.0.3" "$RUN/sd-compare.txt" &&
+        pass "compare: detects a missing route" || { cat "$RUN/sd-compare.txt"; fail "compare: detects a missing route"; }
+fi
+if [[ -n ${SD_E2E_EXPORT:-} ]]; then
+    python3 - "$SD_E2E_EXPORT" "$FIXTURE" "$RUN/verified.json" <<'PY'
+from pathlib import Path
+import sys
+from tempfile import NamedTemporaryFile
+dest = Path(sys.argv[1])
+dest.mkdir(parents=True, exist_ok=True)
+for name, source in zip(("asic.json", "driver.json"), sys.argv[2:]):
+    with NamedTemporaryFile(dir=dest, delete=False) as tmp:
+        tmp.write(Path(source).read_bytes())
+    Path(tmp.name).replace(dest / name)
+print(f"Exported synthetic ASIC fixture and VS shadow result to {dest}")
+PY
 fi
 stop
 
